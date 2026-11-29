@@ -1,4 +1,4 @@
-"""Simple PML/reference runs. All quantities use normalized units."""
+"""PML/reference comparison. For sphere convergence, run sphere_convergence.py."""
 
 from math import ceil, isclose, sqrt
 from pathlib import Path
@@ -9,29 +9,48 @@ import yee_solver
 from plot_fields import save_error_history, save_error_norms
 from run_metrics import timed_solve, timed_call
 
-def uniform_materials():
-    """Read material functions on the original Yee grid for uniform-medium timing.
+# Optional known upper bound on c(x)=1/sqrt(epsilon(x)*mu(x)).
+# None uses native Yee samples. Set this if extrema lie between sample points.
+WAVE_SPEED_BOUND = None
 
-    The current reflection-time analysis is homogeneous-only. Reject spatial
-    variation rather than silently using the old vacuum constants.
+
+def material_speed_bound(bounds, cells, epsilon, mu, physical_bounds):
+    """Check the homogeneous exterior; bound speed using native Yee samples.
+
+    Interior epsilon/mu may vary, but must be positive, real, stationary and
+    nondispersive. Outside the physical box (including its interface), both
+    must be constant. The reference must extend the same background, not add
+    new scatterers. Only one material component array is held at a time.
+
+    c_bound = 1/sqrt(min(epsilon) * min(mu)) >= sampled local wave speeds.
+    This is a continuum bound only if the material extrema are resolved, or
+    WAVE_SPEED_BOUND supplies a known global bound. It is not a bound on the
+    numerical stencil's propagation speed.
     """
-    bounds = (fdtd_3d.X_RANGE, fdtd_3d.Y_RANGE, fdtd_3d.Z_RANGE)
-    cells = (fdtd_3d.NX, fdtd_3d.NY, fdtd_3d.NZ)
     nodes = [np.linspace(low, high, n+1) for (low, high), n in zip(bounds, cells)]
     centers = [(q[:-1]+q[1:])/2 for q in nodes]
-    constants = []
-    for material, kind in ((fdtd_3d.epsilon, "E"), (fdtd_3d.mu, "H")):
-        coordinates = []
+    minima = []
+    for material, kind, name in ((epsilon, "E", "epsilon"), (mu, "H", "mu")):
+        minimum = np.inf
+        background = None
         for component in range(3):
             axes = [centers[d] if ((d == component) == (kind == "E")) else nodes[d]
                     for d in range(3)]
-            coordinates.append(np.meshgrid(*axes, indexing="ij", sparse=True))
-        fields = yee_solver.sample_material(material, coordinates, kind)
-        value = float(fields[0].flat[0])
-        if any(not np.allclose(field, value, rtol=1e-12, atol=0) for field in fields):
-            raise ValueError("err_analysis timing currently requires uniform epsilon and mu.")
-        constants.append(value)
-    return tuple(constants)
+            xyz = np.meshgrid(*axes, indexing="ij", sparse=True)
+            values = yee_solver.sample_material(material, [xyz], name)[0]
+            exterior = yee_solver.pml_background([values], [xyz], physical_bounds, name)
+            if background is not None and not np.isclose(exterior, background, rtol=1e-12, atol=0):
+                raise ValueError(f"{name} must have one common exterior background.")
+            background = exterior
+            minimum = min(minimum, float(values.min()))
+            del values
+        minima.append(minimum)
+    speed = 1 / sqrt(minima[0] * minima[1])
+    if WAVE_SPEED_BOUND is not None:
+        if not np.isfinite(WAVE_SPEED_BOUND) or WAVE_SPEED_BOUND <= 0:
+            raise ValueError("WAVE_SPEED_BOUND must be positive and finite.")
+        speed = max(speed, WAVE_SPEED_BOUND)
+    return speed
 
 
 def simulation_time(a, b, B, c, dt):
@@ -42,18 +61,20 @@ def simulation_time(a, b, B, c, dt):
     B: simulation half-width.
     The centered boxes are [-a,a]^3, [-b,b]^3 and [-B,B]^3.
 
-    c: uniform wave speed, equal to 1/sqrt(epsilon*mu).
+    c: upper bound on wave speed throughout both domains.
+    (2*B-a-b)/c is a lower bound on continuum reflected arrival time.
 
     Assume zero initial fields and a source starting at t=0.
-    Reserve three timesteps in total, including the forward H half-step.
+    Reserve 10 timesteps in total, including the forward H half-step.
     """
     if not 0 <= a <= b < B or c <= 0 or dt <= 0:
         raise ValueError("Require 0 <= a <= b < B, c > 0 and dt > 0.")
 
     distance = (B - a) + (B - b)
     t_return = distance / c
+   # print(f"Continuum reflection-arrival bound: t_return = {t_return:.6g} (distance={distance:.6g}, c={c:.6g})")
 
-    safety = 50 * dt  # Total reserve; includes the forward H half-step. #important
+    safety = 20* dt  # Total reserve; includes the forward H half-step. #important
     n = ceil((t_return - safety) / dt) - 1
 
     if n < 0:
@@ -77,7 +98,7 @@ def fdtd_with_pml(T, dt, on_frame=None):
         physical_lengths: (Lx,Ly,Lz), excluding the PML layers.
         bounds, cells, spacing, nodes, centers: full computational grid.
         time, dt, steps: actual final time, timestep and step count.
-        epsilon, mu, pml: material constants and PML settings.
+        epsilon, mu, pml: material functions/scalars and PML settings.
     """
     if T <= 0 or dt <= 0:
         raise ValueError("T and dt must be positive.")
@@ -113,7 +134,7 @@ def fdtd_reference(pml_result, B, on_frame=None):
     pml_result: result from fdtd_with_pml, on a centered cube with equal spacing.
     B: requested reference half-width, greater than the original A.
     B is rounded outward by whole cells to keep the same Yee locations.
-    Time, dt and material constants match the PML run. The outer wall is PEC.
+    Time, dt and material functions match the PML run. The outer wall is PEC.
     Returns full-grid E/H and solver information; physical_bounds/lengths
     still describe the original region of interest. padding_cells is the
     number of cells added on each side of the original computational box.
@@ -134,8 +155,9 @@ def fdtd_reference(pml_result, B, on_frame=None):
     T, dt = pml_result["time"], pml_result["dt"]
     a = max(abs(x) for x in fdtd_3d.CUSTOM_CENTER) + fdtd_3d.CUSTOM_RADIUS
     b = pml_result["physical_bounds"][0, 1]
-    epsilon, mu = uniform_materials()
-    c = 1 / sqrt(epsilon * mu)
+    c = max(pml_result["wave_speed_bound"], material_speed_bound(
+        [(-B, B)] * 3, (N_ref, N_ref, N_ref),
+        pml_result["epsilon"], pml_result["mu"], pml_result["physical_bounds"]))
     if T > simulation_time(a, b, B, c, dt):
         raise ValueError("Increase B: the reference is too small for this final time.")
 
@@ -146,6 +168,13 @@ def fdtd_reference(pml_result, B, on_frame=None):
         on_frame=on_frame,
         current_density=fdtd_3d.custom_current, pml_cells=0,
     )
+    # Discontinuous functions must classify matching Yee points identically.
+    # Reject grid-roundoff/stateful-function mismatches instead of calling them PML error.
+    overlap = (slice(padding, -padding),) * 3
+    for name in ("epsilon_fields", "mu_fields"):
+        for small, large in zip(pml_result[name], result[name]):
+            if not np.allclose(small, large[overlap], rtol=1e-12, atol=0):
+                raise ValueError("Materials differ at matching Yee points; check interface definitions.")
     result["physical_bounds"] = pml_result["physical_bounds"].copy()
     result["physical_lengths"] = pml_result["physical_lengths"].copy()
     result["padding_cells"] = padding
@@ -157,7 +186,7 @@ def fdtd_reference(pml_result, B, on_frame=None):
 #
 # The continuum reflection-arrival bound is:
 # t_return = ((B - a) + (B - b)) / c
-# Choose T_end so that T_end + 3*dt < t_return.
+# c bounds all material wave speeds; choose T_end + 50*dt < t_return.
 #
 # Peak-normalized discrete L2 errors, with I = sampled times in [t_start,T_end]:
 # error_E(t) = ||E_pml(t) - E_ref(t)||_2 / max_{s in I} ||E_ref(s)||_2
@@ -179,10 +208,10 @@ def l2_norms(field, reference):
     return sqrt(difference_squared), sqrt(reference_squared)
 
 
-def run_simulations(B, dt):
+def run_simulations(B, dt=None):
     """Run both domains; return final fields and the error observation interval.
 
-    B: requested reference half-width; dt: shared timestep.
+    B: requested reference half-width; dt: shared timestep (None selects CFL).
     Both runs start at zero. Record peak-normalized E/H errors every dt from
     t_start through T_end, using native Yee samples in the physical box.
     Temporary PML snapshots are deleted after comparison; RAM stays bounded.
@@ -194,7 +223,7 @@ def run_simulations(B, dt):
     cells = (fdtd_3d.NX, fdtd_3d.NY, fdtd_3d.NZ)  # Cell counts along x, y and z.
     if any(tuple(box) != (-A, A) for box in bounds) or cells != (N, N, N):  # Require a centered cube with equal spacing.
         raise ValueError("Use a centered cube with equal cell counts.")  # Stop if the geometry is incompatible.
-    if dt <= 0:  # The timestep must be positive.
+    if dt is not None and (not np.isfinite(dt) or dt <= 0):
         raise ValueError("Require dt > 0.")
 
     h = 2 * A / N  # Grid spacing: side length divided by cell count.
@@ -204,15 +233,27 @@ def run_simulations(B, dt):
     if B <= A:  # Require B > b + pml_length; use A to avoid roundoff from reconstruction.
         raise ValueError("Require B > b + actual PML thickness (= A).")
     a = max(abs(x) for x in fdtd_3d.CUSTOM_CENTER) + fdtd_3d.CUSTOM_RADIUS  # Half-width of a centered cube enclosing the source.
-    epsilon, mu = uniform_materials()
-    c = 1 / sqrt(epsilon * mu)  # Wave speed in the uniform medium.
-    if dt > fdtd_3d.CFL * h / (c * sqrt(3)):  # CFL timestep limit for a uniform 3D grid.
-        raise ValueError("dt exceeds the requested CFL limit.")
+    padding = ceil((B - A) / h)
+    B_actual = A + padding * h
+    N_ref = N + 2 * padding
+    physical_bounds = np.array([[-b, b]] * 3)
+    # Check BOTH grids: each solver must accept the same timestep.
+    c = max(material_speed_bound(bounds, cells, fdtd_3d.epsilon, fdtd_3d.mu, physical_bounds),
+            material_speed_bound([(-B_actual, B_actual)] * 3, (N_ref,) * 3,
+                                 fdtd_3d.epsilon, fdtd_3d.mu, physical_bounds))
+    dt_limit = fdtd_3d.CFL * h / (c * sqrt(3))
+    if dt is None:
+        dt = dt_limit
+    if dt > dt_limit * (1 + 8 * np.finfo(float).eps):
+        raise ValueError("dt exceeds the shared material-dependent CFL limit.")
 
-    padding = ceil((B - A) / h)  # Whole cells added per side to cover the requested reference box.
-    B_actual = A + padding * h  # Rounded reference half-width; shared Yee locations stay aligned.
-    T_end = simulation_time(a, b, B_actual, c, dt)  # Last safe grid time, reserving 3 timesteps.
-    t_start = ceil(((b - a) / c) / dt) * dt  # Estimated PML entry time, rounded up to the time grid.
+    T_end = simulation_time(a, b, B_actual, c, dt)  # Last safe grid time, reserving some timesteps.
+    t_start = ceil(((b - a) / c) / dt) * dt  # Lower-bound PML entry time; slower materials can delay actual entry.
+
+
+    #print T_end, t_start
+    print(f"Simulation parameters: A={A:.6g}, B={B_actual:.6g}, a={a:.6g}, b={b:.6g}, c_bound={c:.6g}, dt={dt:.6g}, t_start={t_start:.6g}, T_end={T_end:.6g}")
+
     if T_end <= 0 or t_start > T_end:  # Require a nonempty observation interval.
         raise ValueError("Increase B: no safe observation interval remains.")
 
@@ -275,6 +316,7 @@ def run_simulations(B, dt):
         error_H=np.asarray(error_H),  # Peak-normalized magnetic-field error.
         pml=pml_result,  # Final small-domain E/H and grid information.
         reference=reference_result,  # Final reference E/H and grid information.
+        wave_speed_bound=c, dt=dt,  # Shared conservative planning values.
         t_start=t_start,  # First grid time in the observation interval.
         T_end=T_end,  # Common final time and end of the observation interval.
         t_return=(2 * B_actual - a - b) / c,  # Continuum bound for reference-wall reflection returning to the physical region.
@@ -288,13 +330,9 @@ def main():
     safe T_end; fdtd_3d.T_END belongs to the ordinary visualization run.
     Returns final fields, time bounds and peak-normalized error histories; saves PNG/CSV.
     """
-    h = (fdtd_3d.X_RANGE[1] - fdtd_3d.X_RANGE[0]) / fdtd_3d.NX
-    epsilon, mu = uniform_materials()
-    c = 1 / sqrt(epsilon * mu)
-    dt = fdtd_3d.CFL * h / (c * sqrt(3))  # Automatic timestep; run_simulations checks the cube.
-    print(f"Running PML/reference only; requested B={fdtd_3d.REFERENCE_HALF_WIDTH:g}, dt={dt:.6g}", flush=True)
+    print(f"Running PML/reference; requested B={fdtd_3d.REFERENCE_HALF_WIDTH:g}", flush=True)
     runs, total_seconds = timed_call("Analysis pair total", run_simulations,
-                                     fdtd_3d.REFERENCE_HALF_WIDTH, dt)
+                                     fdtd_3d.REFERENCE_HALF_WIDTH)
     runs["wall_seconds"] = total_seconds
     pair_flops = sum(runs[key]["performance"]["estimated_core_flops"] for key in ("pml", "reference"))
     print(f"Analysis pair: estimated core FLOPs = {pair_flops:,}")

@@ -20,30 +20,33 @@ import numpy as np
 import fdtd_3d
 import yee_solver
 from field_extraction import sphere_points, trilinear
-from plot_fields import save_sphere_samples, save_exterior_fields
+from plot_fields import save_sphere_samples, save_exterior_fields, save_reconstruction_error
 from run_metrics import timed_solve, timed_call
 
-# Grid, source, material, PML and recording duration come from fdtd_3d.py.
+# Editable settings. Bounds, source, materials, PML length and T_END come from fdtd_3d.py.
+GRID_N = 160                     # FDTD cells per axis; None uses fdtd_3d.NX,NY,NZ.
+# The box size stays fixed. Increasing GRID_N makes the spacing smaller.
 RADIUS = None                    # None: midpoint between source and physical wall.
-N_THETA = 16                      # Latitude rings; refine to check surface integration.
-N_PHI = 32                        # Longitudes per ring.
+N_THETA = 256                     # Latitude rings; refine to check surface integration.
+N_PHI = 256                      # Longitudes per ring.
 OBSERVATION_POINT = (2.0, 5.0, 10.0)  # Must be strictly outside the integration sphere.
+VALIDATION_POINT = (0.45, 0.10, 0.05)  # Outside the sphere, inside the physical box.
 
 
 def sphere_quadrature(physical_bounds, radius=None, n_theta=16, n_phi=32):
     """Return existing sphere geometry plus area weights (Ns,).
 
     theta_i=(i+1/2)*pi/n_theta, phi_j=j*2*pi/n_phi.
+    dS=(radius*dtheta)*(radius*sin(theta)*dphi). Integrating each patch gives
     w_ij=radius**2*dphi*[cos(i*dtheta)-cos((i+1)*dtheta)].
     These are patch areas, not equal weights; sum(w)=4*pi*radius**2.
-    The two extra pole samples remain in the data/preview with zero weight:
-    the latitude patches already cover the entire sphere, including the caps.
+    The latitude patches cover the entire sphere, including both polar caps.
     """
     sphere = sphere_points(physical_bounds, radius, n_theta, n_phi)
     edges = np.linspace(0, np.pi, n_theta + 1)
     ring_weight = sphere["radius"]**2 * (2*np.pi/n_phi) * (
         np.cos(edges[:-1]) - np.cos(edges[1:]))
-    sphere["weights"] = np.r_[np.repeat(ring_weight, n_phi), 0.0, 0.0]
+    sphere["weights"] = np.repeat(ring_weight, n_phi)
     return sphere
 
 
@@ -80,13 +83,15 @@ def exterior_materials(settings, nodes, centers, sphere):
     return tuple(background)
 
 
-def record_surface(settings=None, radius=None, n_theta=16, n_phi=32):
-    """Run one PML simulation; return only sphere histories and metadata.
+def record_surface(settings=None, radius=None, n_theta=16, n_phi=32, validation_point=None):
+    """Run one PML simulation; return sphere histories and an optional probe.
 
     Default settings are read from fdtd_3d. E,H have shape (Nt,Ns,3), with
     Cartesian x,y,z columns, at times (Nt,). Record EVERY solver step,
     independent of the visualization FRAME_EVERY. H is already time-aligned.
     Full-grid snapshots are not retained. Memory scales as Nt*Ns, not Nt*Nx*Ny*Nz.
+    If validation_point is given, also return probe_electric/probe_magnetic
+    (Nt,3) at the SAME times. The probe stencil must stay before the PML.
     """
     settings = dict(fdtd_3d.get_simulation_settings() if settings is None else settings)
     pml_cells = settings.get("pml_cells", 0)
@@ -100,22 +105,38 @@ def record_surface(settings=None, radius=None, n_theta=16, n_phi=32):
     physical_bounds = np.array([(q[pml_cells], q[-pml_cells-1]) for q in nodes])
     sphere = sphere_quadrature(physical_bounds, radius, n_theta, n_phi)
     epsilon, mu = exterior_materials(settings, nodes, centers, sphere)
+    sample_points = sphere["points"]
+    if validation_point is not None:
+        validation_point = np.asarray(validation_point, dtype=float)
+        if validation_point.shape != (3,) or not np.isfinite(validation_point).all():
+            raise ValueError("validation_point must contain three finite coordinates.")
+        if np.linalg.norm(validation_point-sphere["center"]) <= sphere["radius"]:
+            raise ValueError("Validation point must be outside the sphere.")
+        spacing = np.array([q[1]-q[0] for q in nodes])
+        if (np.any(validation_point <= physical_bounds[:, 0] + spacing)
+                or np.any(validation_point >= physical_bounds[:, 1] - spacing)):
+            raise ValueError("Keep the validation point more than one cell inside the physical box.")
+        sample_points = np.vstack((sample_points, validation_point))
 
     x, y, z = nodes
     xc, yc, zc = centers
     e_axes = ((xc, y, z), (x, yc, z), (x, y, zc))
     h_axes = ((x, yc, zc), (xc, y, zc), (xc, yc, z))
     times, electric_history, magnetic_history = [], [], []
+    probe_electric, probe_magnetic = [], []
 
     def record(time, electric, unused_centers, magnetic):
         times.append(time)
-        for fields, axes, history in ((electric, e_axes, electric_history),
-                                      (magnetic, h_axes, magnetic_history)):
-            samples = np.empty((len(sphere["points"]), 3))
+        for fields, axes, history, probe in (
+                (electric, e_axes, electric_history, probe_electric),
+                (magnetic, h_axes, magnetic_history, probe_magnetic)):
+            samples = np.empty((len(sample_points), 3))
             for component in range(3):
                 # Interpolate from each component's own edges/faces, not cell centers.
-                samples[:, component] = trilinear(fields[component], axes[component], sphere["points"])
-            history.append(samples)
+                samples[:, component] = trilinear(fields[component], axes[component], sample_points)
+            history.append(samples[:len(sphere["points"])])
+            if validation_point is not None:
+                probe.append(samples[-1])
 
     print(f"Grid: {settings['cells']}; recording to t={settings['end_time']:g}", flush=True)
     print(f"Sphere: R={sphere['radius']:g}, {len(sphere['points'])} points; exterior epsilon={epsilon:g}, mu={mu:g}")
@@ -124,6 +145,9 @@ def record_surface(settings=None, radius=None, n_theta=16, n_phi=32):
     sphere.update(times=np.array(times), electric=np.array(electric_history),
                   magnetic=np.array(magnetic_history), epsilon=epsilon, mu=mu,
                   dt=result["dt"], cells=np.array(result["cells"]), spacing=result["spacing"])
+    if validation_point is not None:
+        sphere.update(validation_point=validation_point,
+                      probe_electric=np.array(probe_electric), probe_magnetic=np.array(probe_magnetic))
     return sphere  # The full-grid solver result can now be released.
 
 
@@ -196,7 +220,7 @@ def reconstruct_fields(surface, point, times=None):
     dH = np.gradient(magnetic, source_times, axis=0, edge_order=2)
     E_out, H_out = np.zeros((len(times), 3)), np.zeros((len(times), 3))
     for q in range(len(points)):
-        if weights[q] == 0:  # The poles are preview samples, not extra surface patches.
+        if weights[q] == 0:  # Older saved histories may contain zero-weight poles.
             continue
         displacement = point - points[q]
         r = np.linalg.norm(displacement)
@@ -224,22 +248,74 @@ def reconstruct_fields(surface, point, times=None):
                 epsilon=epsilon, mu=mu)
 
 
+def validate_reconstruction(surface):
+    """Compare reconstructed E/H with the direct probe from the SAME FDTD run.
+
+    Return times (Nt,), point (3,), reconstructed/reference fields (Nt,3),
+    error/norm curves (Nt,) and relative_time_l2_E/H (scalars).
+    For F=E,H, use the Cartesian vector norm at this one point:
+        D_F[n] = sqrt(sum_k (F_rec[n,k] - F_probe[n,k])**2)
+        A_F[n] = sqrt(sum_k F_probe[n,k]**2), k=x,y,z
+        peak_normalized_F[n] = D_F[n] / max_m A_F[m]
+        relative_time_l2_F = sqrt(sum_n D_F[n]**2 / sum_n A_F[n]**2)
+    The common dt cancels in the last ratio (uniform solver times).
+    A zero reference gives NaN for relative errors; absolute errors remain.
+    This tests reconstruction consistency with FDTD, not exact-field accuracy.
+    """
+    # Explicit times: compare the same physical t, with no waveform shifting.
+    comparison = reconstruct_fields(surface, surface["validation_point"], times=surface["times"])
+    for key, label in (("electric", "E"), ("magnetic", "H")):
+        reference = np.asarray(surface["probe_" + key])
+        if reference.shape != comparison[key].shape or not np.isfinite(reference).all():
+            raise ValueError("Probe E/H must be finite arrays of shape (Nt,3).")
+        difference = np.linalg.norm(comparison[key] - reference, axis=1)
+        reference_norm = np.linalg.norm(reference, axis=1)
+        peak = reference_norm.max()
+        time_norm = np.linalg.norm(reference_norm)
+        comparison["reference_" + key] = reference
+        comparison["absolute_" + label] = difference
+        comparison["reference_norm_" + label] = reference_norm
+        comparison["peak_normalized_" + label] = (
+            difference / peak if peak > 0 else np.full_like(difference, np.nan))
+        comparison["relative_time_l2_" + label] = (
+            np.linalg.norm(difference) / time_norm if time_norm > 0 else np.nan)
+    return comparison
+
+
 def main(output_dir=None):
-    """Run once, integrate, and save reusable surface data plus exterior E/H."""
+    """Run FDTD once; save exterior fields and a same-time probe validation."""
+    settings = fdtd_3d.get_simulation_settings()
+    if GRID_N is not None:
+        if not isinstance(GRID_N, int) or GRID_N <= 0:
+            raise ValueError("GRID_N must be a positive integer or None.")
+        settings["cells"] = (GRID_N, GRID_N, GRID_N)
+        if settings["pml_cells"] > 0:
+            # Preserve the requested PML length when changing grid spacing.
+            settings["pml_cells"] = fdtd_3d.pml_length_to_cells(
+                fdtd_3d.PML_length, settings["bounds"], settings["cells"])
     if output_dir is None:
         output_dir = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    surface = record_surface(radius=RADIUS, n_theta=N_THETA, n_phi=N_PHI)
+    surface = record_surface(settings, radius=RADIUS, n_theta=N_THETA, n_phi=N_PHI,
+                             validation_point=VALIDATION_POINT)
     np.savez(output_dir / "surface_history.npz", **surface)
     exterior, seconds = timed_call("Retarded surface integral", reconstruct_fields,
                                    surface, OBSERVATION_POINT)
     np.savez(output_dir / "exterior_fields.npz", **exterior)
     figure = save_exterior_fields(exterior, output_dir)
     save_sphere_samples(surface, output_dir)
+    validation, seconds = timed_call("Probe reconstruction", validate_reconstruction, surface)
+    np.savez(output_dir / "reconstruction_validation.npz", **validation)
+    error_figure = save_reconstruction_error(validation, output_dir)
+    print(f"Validation point: {validation['point']}; compared at the original solver times")
+    for label in ("E", "H"):
+        print(f"{label}: relative time-L2 error = {validation['relative_time_l2_' + label]:.3%}; "
+              f"maximum peak-normalized error = {validation['peak_normalized_' + label].max():.3%}")
     print(f"Observation point: {exterior['point']}; t=[{exterior['times'][0]:.6g}, {exterior['times'][-1]:.6g}]")
     print(f"Saved surface_history.npz, exterior_fields.npz and sphere_samples.png in {output_dir}")
     print(f"Saved field plot: {figure}")
+    print(f"Saved validation: {error_figure} and reconstruction_validation.npz")
     return surface, exterior
 
 

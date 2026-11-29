@@ -11,13 +11,13 @@ from plot_fields import save_sphere_samples
 
 RADIUS = None       # None: halfway between source radius and nearest physical wall.
 N_THETA =16        # Latitude rings, excluding the poles.
-N_PHI =32         # Samples per ring; each pole is added exactly once.
+N_PHI =32         # Samples per ring; no additional pole samples.
 
 
 def sphere_points(physical_bounds, radius=None, n_theta=16, n_phi=32):
     """Return sphere geometry: points/normals (M,3), center, radius and bounds.
 
-    M = n_theta*n_phi + 2. The last two points are north and south poles.
+    M = n_theta*n_phi. Latitude midpoints exclude both poles.
     Angles are uniformly spaced, NOT equal-area quadrature points.
     The sphere strictly encloses CUSTOM_RADIUS and stays inside physical_bounds.
     Keep custom-current settings unchanged between solving and extraction.
@@ -45,7 +45,6 @@ def sphere_points(physical_bounds, radius=None, n_theta=16, n_phi=32):
         (np.sin(theta) * np.sin(phi)).ravel(),
         np.cos(theta).ravel(),
     ))
-    normals = np.vstack((normals, [0, 0, 1], [0, 0, -1]))
     return dict(points=center + radius * normals, normals=normals,
                 center=center, radius=radius, source_radius=source_radius,
                 physical_bounds=bounds.copy())

@@ -7,6 +7,7 @@ Only drawing/export needs Matplotlib and Pillow. Sampling needs only NumPy.
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
+from figure_style import scientific_plot, save_figure, SCIENTIFIC_STYLE
 
 
 SLICE_COMPONENT = "z"       # Show signed "x", "y", or "z" on all three slices.
@@ -83,6 +84,7 @@ def sample_fields(time, field, centers, kind="E", slice_center=None):
     }
 
 
+@scientific_plot
 def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
     """Create a 3D-vector panel and three signed-component slice panels.
 
@@ -110,7 +112,7 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
     maximum = max(maximum, 1e-30)
     color_scale = SymLogNorm(linthresh=0.01*maximum, vmin=-maximum, vmax=maximum)
     colors = LinearSegmentedColormap.from_list(
-        "signed_dark", ["#73cfff", "#000000", "#f80a16"], N=257,
+        "signed_field", ["#2166AC", "#F7F7F7", "#B2182B"], N=257,
     )
     fig = plt.figure(figsize=(10, 8), layout="constrained")
     vector_ax = fig.add_subplot(2, 2, 1, projection="3d")
@@ -120,7 +122,7 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
     positions = np.meshgrid(*sampled_centers, indexing="ij")
     vector_ax.set(
         xlim=bounds[0], ylim=bounds[1], zlim=bounds[2],
-        xlabel="x (m)", ylabel="y (m)", zlabel="z (m)",
+        xlabel="x", ylabel="y", zlabel="z",
         title=f"{kind} vectors (scaled)",
     )
     lengths = bounds[:, 1] - bounds[:, 0]
@@ -149,8 +151,8 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
         if "slice_positions" in result:
             position = result["slice_positions"][fixed]
         ax.set(
-            xlabel=f"{'xyz'[a]} (m)", ylabel=f"{'xyz'[b]} (m)",
-            title=f"{'xyz'[fixed]} = {position:.3g} m",
+            xlabel=f"{'xyz'[a]}", ylabel=f"{'xyz'[b]}",
+            title=f"{'xyz'[fixed]} = {position:.3g}",
         )
         fig.colorbar(
             image, ax=ax, label=f"{kind}{component} (symlog)",
@@ -162,7 +164,7 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
             ax.add_patch(Rectangle(
                 (interior[a, 0], interior[b, 0]),
                 interior[a, 1] - interior[a, 0], interior[b, 1] - interior[b, 0],
-                fill=False, edgecolor="cyan", linestyle="--", linewidth=1,
+                fill=False, edgecolor="#36434F", linestyle="--", linewidth=1,
             ))
         if mesh is not None:
             # Actual mesh/plane intersection, not a projected silhouette.
@@ -187,7 +189,7 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
         "arrow_length": arrow_length,
         "maximum": maximum,
         "arrows": None,
-        "arrow_color": "#72d6ff" if mesh is not None else "midnightblue",
+        "arrow_color": "#0072B2" if mesh is not None else "midnightblue",
         "images": images,
         "title": fig.suptitle(""),
         "kind": kind,
@@ -230,6 +232,7 @@ def draw_frame(frame, view):
     )
 
 
+@scientific_plot
 def save_results(result, frames, output_dir, fps=12, kind="E", on_progress=None):
     """Save the last frame as PNG and the frame sequence as a looping GIF.
 
@@ -237,8 +240,8 @@ def save_results(result, frames, output_dir, fps=12, kind="E", on_progress=None)
         from sample_fields on that same grid and kind; output_dir (str/Path);
         positive fps (playback frames/s); kind="E" or "H".
         Optional on_progress(completed_frames, total_frames) reports rendering.
-    Returns: {'png': Path, 'gif': Path} for fdtd_3d_E.png/.gif or fdtd_3d_H.png/.gif.
-    Creates output_dir and replaces those two files on success. Signed colors
+    Returns: {'png': Path, 'gif': Path, 'pdf': Path} for the requested field.
+    Creates output_dir and replaces all three files on success. Signed colors
     have one fixed symmetric-log scale; arrows are rescaled in each frame.
     Rendering completes in a temporary folder
     before replacing outputs; rendering errors leave previous files intact.
@@ -261,13 +264,14 @@ def save_results(result, frames, output_dir, fps=12, kind="E", on_progress=None)
     paths = {
         "png": output_dir / f"fdtd_3d_{kind}.png",
         "gif": output_dir / f"fdtd_3d_{kind}.gif",
+        "pdf": output_dir / f"fdtd_3d_{kind}.pdf",
     }
     import matplotlib.pyplot as plt
     # Use the exact slice coordinates recorded with the field data.
     plot_result = dict(result)
     if "slice_positions" in frames[0]:
         plot_result["slice_positions"] = frames[0]["slice_positions"]
-    with plt.style.context("dark_background"):
+    with plt.rc_context(SCIENTIFIC_STYLE):
         view = field_view(plot_result, maximum, kind, component)
     fig = view["figure"]
     from matplotlib.animation import FuncAnimation, PillowWriter
@@ -288,7 +292,7 @@ def save_results(result, frames, output_dir, fps=12, kind="E", on_progress=None)
                 if on_progress is not None else None,
             )
             draw_frame(frames[-1], view)
-            fig.savefig(temporary / paths["png"].name, dpi=150)
+            save_figure(fig, temporary / paths["png"].name)
             for path in paths.values():
                 (temporary / path.name).replace(path)
     finally:
@@ -296,6 +300,7 @@ def save_results(result, frames, output_dir, fps=12, kind="E", on_progress=None)
     return paths
 
 
+@scientific_plot
 def save_final_comparison(pml, reference, output_dir=None):
     """Save final Ez slices on matching native Yee points in the physical box.
 
@@ -321,26 +326,27 @@ def save_final_comparison(pml, reference, output_dir=None):
     y = pml["nodes"][1][trim:ny-trim+1]
     maximum = max(float(np.max(np.abs(small))), float(np.max(np.abs(large))), 1e-30)
     colors = LinearSegmentedColormap.from_list(
-        "signed_dark", ["#1d05f2", "#000000", "#f20713"], N=257,
+        "signed_field", ["#2166AC", "#F7F7F7", "#B2182B"], N=257,
     )
     fig, axes = plt.subplots(1, 2, figsize=(9, 4), layout="constrained")
     for ax, values, title in zip(axes, (small, large), ("PML", "Reference")):
         image = ax.pcolormesh(x, y, values.T, shading="nearest",
                               cmap=colors, vmin=-maximum, vmax=maximum)
-        ax.set(title=title, xlabel="x (m)", ylabel="y (m)",
+        ax.set(title=title, xlabel="x", ylabel="y",
                xlim=pml["physical_bounds"][0], ylim=pml["physical_bounds"][1],
                aspect="equal")
     fig.colorbar(image, ax=axes, label="Ez", format="%.2g")
-    fig.suptitle(f"t = {pml['time']:.3f} | z = {pml['centers'][2][k]:.3g} m")
+    fig.suptitle(f"t = {pml['time']:.3f} | z = {pml['centers'][2][k]:.3g}")
     if output_dir is None:
         output_dir = Path(__file__).resolve().parents[1] / "outputs"
     path = Path(output_dir) / "pml_reference_final.png"
     path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, dpi=160)
+    save_figure(fig, path)
     plt.close(fig)
     return path
 
 
+@scientific_plot
 def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, output_dir=None):
     """Save error/reference norms on log axes, separately for E and H.
 
@@ -353,18 +359,18 @@ def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, ou
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    with plt.style.context("dark_background"):
+    with plt.rc_context(SCIENTIFIC_STYLE):
         fig, axes = plt.subplots(1, 2, figsize=(10, 4.5), sharex=True,
                                  layout="constrained")
         for ax, kind, difference, reference in zip(
                 axes, ("E", "H"), (absolute_E, absolute_H), (reference_E, reference_H)):
             for values, label, color, style in (
-                    (difference, "Error", "#ffb34d", "-"),
-                    (reference, "Reference", "#73cfff", "--")):
+                    (difference, "Error", "#D55E00", "-"),
+                    (reference, "Reference", "#0072B2", "--")):
                 values = np.asarray(values)
                 values = np.where(np.isfinite(values) & (values > 0), values, np.nan)
                 ax.plot(times, values, label=label, color=color, linestyle=style)
-            ax.set(yscale="log", xlabel="t", ylabel="Discrete L2 norm", title=kind)
+            ax.set(yscale="log", xlabel="Time (solver units)", ylabel="Discrete L2 norm", title=kind)
             ax.grid(alpha=0.2)
             ax.legend()
         fig.suptitle("Error vs reference field")
@@ -372,22 +378,23 @@ def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, ou
             output_dir = Path(__file__).resolve().parents[1] / "outputs"
         path = Path(output_dir) / "pml_error_norms.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path, dpi=160)
+        save_figure(fig, path)
         plt.close(fig)
     return path
 
 
+@scientific_plot
 def save_error_history(times, error_E, error_H, output_dir=None):
     """Save peak-normalized L2 errors versus solver time; NaNs are gaps."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    with plt.style.context("dark_background"):
+    with plt.rc_context(SCIENTIFIC_STYLE):
         fig, ax = plt.subplots(figsize=(8, 4.5), layout="constrained")
-        ax.plot(times, error_E, color="#0f03f4", label="E")
-        ax.plot(times, error_H, color="#ed0c0c", label="H")
-        ax.set(xlabel="t", ylabel="Peak-normalized L2 error", title="PML vs reference")
+        ax.plot(times, error_E, color="#0072B2", label="E")
+        ax.plot(times, error_H, color="#D55E00", linestyle="--", label="H")
+        ax.set(xlabel="Time (solver units)", ylabel="Peak-normalized L2 error", title="PML vs reference")
         ax.ticklabel_format(axis="y", style="sci", scilimits=(-2, 2))
         ax.grid(alpha=0.2)
         ax.legend()
@@ -398,11 +405,63 @@ def save_error_history(times, error_E, error_H, output_dir=None):
             output_dir = Path(__file__).resolve().parents[1] / "outputs"
         path = Path(output_dir) / "pml_error_history.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path, dpi=160)
+        save_figure(fig, path)
         plt.close(fig)
     return path
 
 
+@scientific_plot
+def save_current_spectrum(times, waveform, frequency, spectrum, output_dir=None, f_max=None,
+                          energy_fraction=None, cutoff_frequency=None, energy_target=0.99):
+    """Save g(t), Fourier magnitude and optionally cumulative spectral energy.
+
+    waveform is (N,); spectrum is complex (Nf,), scaled by the sampling dt.
+    Frequency is cycles per solver time unit; magnitude has units g*time.
+    f_max limits only the displayed range, not the computed transform.
+    energy_fraction is (Nf,), normalized using the entire computed band.
+    cutoff_frequency marks the requested energy_target fraction.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    if f_max is not None and (not np.isfinite(f_max) or f_max <= 0):
+        raise ValueError("f_max must be positive and finite, or None.")
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        panels = 2 if energy_fraction is None else 3
+        fig, axes = plt.subplots(1, panels, figsize=(5 * panels, 4.2), layout="constrained")
+        left, right = axes[:2]
+        left.plot(times, waveform, color="#0072B2")
+        left.set(title="Waveform", xlabel="Time (solver units)", ylabel="g(t)")
+        right.plot(frequency, np.abs(spectrum), color="#D55E00")
+        right.set(title="Spectrum", xlabel="f [cycles / time unit]", ylabel=r"$|\widehat{g}(f)|$")
+        right.set_xlim(0, frequency[-1] if f_max is None else min(f_max, frequency[-1]))
+        right.set_ylim(bottom=0)
+        if energy_fraction is not None:
+            energy_ax = axes[2]
+            energy_ax.plot(frequency, 100 * energy_fraction, color="#00856A")
+            energy_ax.axhline(100 * energy_target, color="#53616D", linestyle=":",
+                              label=f"Target: {100 * energy_target:g}%")
+            energy_ax.set(title="Cumulative spectral energy", xlabel="f [cycles / time unit]",
+                          ylabel="Retained energy [%]", xlim=right.get_xlim(), ylim=(0, 101))
+            energy_ax.grid(alpha=0.2)
+            if cutoff_frequency is not None:
+                for ax in (right, energy_ax):
+                    ax.axvline(cutoff_frequency, color="#0072B2", linestyle="--",
+                               label=f"{100 * energy_target:g}% cutoff: {cutoff_frequency:.4g}")
+                    ax.legend(fontsize="small")
+        left.grid(alpha=0.2)
+        right.grid(alpha=0.2)
+        if output_dir is None:
+            output_dir = Path(__file__).resolve().parents[1] / "outputs"
+        path = Path(output_dir) / "current_spectrum.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_figure(fig, path)
+        plt.close(fig)
+    return path
+
+
+@scientific_plot
 def save_exterior_fields(exterior, output_dir=None):
     """Save reconstructed Ex/Ey/Ez and Hx/Hy/Hz versus observation time.
 
@@ -413,30 +472,150 @@ def save_exterior_fields(exterior, output_dir=None):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    with plt.style.context("dark_background"):
+    with plt.rc_context(SCIENTIFIC_STYLE):
         fig, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True, layout="constrained")
         for ax, key, label in zip(axes, ("electric", "magnetic"), ("E", "H")):
-            for component, (name, color) in enumerate(zip("xyz", ("#73cfff", "#ffb34d", "#9be391"))):
+            for component, (name, color) in enumerate(zip("xyz", ("#0072B2", "#D55E00", "#00856A"))):
                 ax.plot(exterior["times"], exterior[key][:, component], color=color,
                         linestyle=("-", "--", ":")[component], label=label+name)
             ax.set_ylabel(label)
             ax.legend(ncols=3)
             ax.grid(alpha=0.2)
             ax.ticklabel_format(axis="y", style="sci", scilimits=(-3, 3))
-        axes[-1].set_xlabel("t")
+        axes[-1].set_xlabel("Time (solver units)")
         coordinates = ", ".join(f"{value:g}" for value in exterior["point"])
         axes[0].set_title(f"Exterior field | ({coordinates})")
         if output_dir is None:
             output_dir = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
         path = Path(output_dir) / "near_to_far_field.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path, dpi=180)
+        save_figure(fig, path)
         plt.close(fig)
     return path
 
 
+@scientific_plot
+def save_reconstruction_error(comparison, output_dir=None, log_decades=8, reference_label="FDTD"):
+    """Save pointwise vector errors against a reference field (E and H).
+
+    Input: comparison dictionary. Top: D_F(t)/max_t |F_reference(t)|.
+    Bottom: D_F(t)=|F_rec-F_reference| and |F_reference| on log axes.
+    These are vector norms at one point, not spatial L2 norms.
+    Zero log values are gaps; no artificial floor or shifted times are used.
+    log_decades limits only the displayed range below the largest norm;
+    use None to show all positive values, including tiny early-time tails.
+    """
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    times = comparison["times"]
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        fig, axes = plt.subplots(2, 2, figsize=(10, 7), sharex=True, layout="constrained")
+        for column, label in enumerate(("E", "H")):
+            ax = axes[0, column]
+            relative = comparison["peak_normalized_" + label]
+            ax.plot(times, relative, color="#D55E00")
+            ax.set(title=label, ylabel="Peak-normalized error", ylim=(0, None))
+            ax.ticklabel_format(axis="y", style="sci", scilimits=(-2, 2))
+            if not np.isfinite(relative).any():
+                ax.text(.04, .9, "Undefined: zero reference", transform=ax.transAxes)
+            ax.grid(alpha=.2)
+
+            ax = axes[1, column]
+            for key, name, color, style in (
+                    ("absolute_", "Error", "#D55E00", "-"),
+                    ("reference_norm_", reference_label, "#0072B2", "--")):
+                values = comparison[key + label]
+                values = np.where(np.isfinite(values) & (values > 0), values, np.nan)
+                ax.plot(times, values, label=name, color=color, linestyle=style)
+            ax.set(yscale="log", xlabel="Time (solver units)", ylabel="Vector norm")
+            maximum = max(comparison["absolute_" + label].max(),
+                          comparison["reference_norm_" + label].max())
+            if log_decades is not None and maximum > 0:
+                ax.set_ylim(maximum * 10.0**(-log_decades), 2*maximum)
+            ax.legend()
+            ax.grid(alpha=.2)
+        coordinates = ", ".join(f"{value:g}" for value in comparison["point"])
+        fig.suptitle(f"Reconstruction vs {reference_label} | ({coordinates})")
+        if output_dir is None:
+            output_dir = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
+        path = Path(output_dir) / "reconstruction_error.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_figure(fig, path)
+        plt.close(fig)
+    return path
+
+
+@scientific_plot
+def save_dipole_comparison(comparison, output_dir, method_label="Integral"):
+    """Overlay signed E/H; method_label names the reconstruction in the legend."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        fig, axes = plt.subplots(2, 3, figsize=(12, 6), sharex=True, layout="constrained")
+        for row, (key, label) in enumerate((("electric", "E"), ("magnetic", "H"))):
+            for component, name in enumerate("xyz"):
+                ax = axes[row, component]
+                ax.plot(comparison["times"], comparison[key][:, component],
+                        color="#D55E00", label=method_label)
+                if "probe_" + key in comparison:
+                    ax.plot(comparison["times"], comparison["probe_" + key][:, component],
+                            color="#00856A", linestyle=":", label="FDTD")
+                ax.plot(comparison["times"], comparison["reference_" + key][:, component],
+                        color="#0072B2", linestyle="--", label="Exact")
+                ax.set_ylabel(rf"${label}_{name}$")
+                ax.grid(alpha=.2)
+                ax.ticklabel_format(axis="y", style="sci", scilimits=(-3, 3))
+                if row == 1:
+                    ax.set_xlabel("Time (solver units)")
+        axes[0, 0].legend()
+        coordinates = ", ".join(f"{value:g}" for value in comparison["point"])
+        fig.suptitle(f"Electric dipole | ({coordinates})")
+        path = Path(output_dir) / "dipole_fields.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_figure(fig, path)
+        plt.close(fig)
+    return path
+
+
+@scientific_plot
+def save_fdtd_dipole_error(comparison, output_dir):
+    """Show sphere and point errors against exact fields, keeping norms separate."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        fig, axes = plt.subplots(2, 2, figsize=(10, 7), sharex=True, layout="constrained")
+        for column, field in enumerate(("E", "H")):
+            axes[0, column].plot(comparison["times"], comparison["surface_peak_normalized_"+field],
+                                 color="#00856A", label="FDTD surface")
+            for prefix, name, color, style in (("probe_", "FDTD probe", "#00856A", ":"),
+                                                ("", "Integral", "#D55E00", "-")):
+                axes[1, column].plot(comparison["times"], comparison[prefix+"peak_normalized_"+field],
+                                     color=color, linestyle=style, label=name)
+            axes[0, column].set_title(field)
+            axes[0, column].set_ylabel("Surface error")
+            axes[1, column].set(xlabel="Time (solver units)", ylabel="Point error")
+        for ax in axes.flat:
+            ax.set_ylim(bottom=0)
+            ax.ticklabel_format(axis="y", style="sci", scilimits=(-2, 2))
+            ax.grid(alpha=.2)
+            ax.legend()
+        fig.suptitle(f"FDTD vs exact | N={int(comparison['grid_n'])} | Peak-normalized errors")
+        path = Path(output_dir)/"fdtd_dipole_error.png"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_figure(fig, path)
+        plt.close(fig)
+    return path
+
+
+@scientific_plot
 def save_sphere_samples(sphere, output_dir=None):
-    """Draw sphere sample positions, both poles, source support and physical box.
+    """Draw sphere sample positions, source support and physical box.
 
     sphere is geometry from field_extraction.sphere_points/extract_sphere.
     Returns the PNG path. This is a position plot, not a field-value plot.
@@ -453,14 +632,13 @@ def save_sphere_samples(sphere, output_dir=None):
     a = sphere["source_radius"]
     source = (center[0] + a*np.sin(theta)*np.cos(phi),
               center[1] + a*np.sin(theta)*np.sin(phi), center[2] + a*np.cos(theta))
-    with plt.style.context("dark_background"):
-        fig = plt.figure(figsize=(11, 5), layout="constrained")
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        fig = plt.figure(figsize=(11, 5.8), layout="constrained")
         for panel in range(2):
             ax = fig.add_subplot(1, 2, panel+1, projection="3d")
-            ax.scatter(*points[:-2].T, s=9, color="#73cfff", depthshade=False, label="Samples")
-            ax.scatter(*points[-2:].T, s=45, color="white", marker="*", depthshade=False, label="Poles")
-            ax.plot_surface(*source, color="#ffb34d", alpha=0.3, linewidth=0)
-            ax.scatter(*center, color="#ffb34d", s=20, label="Source")
+            ax.scatter(*points.T, s=5, color="#0072B2", alpha=.75, depthshade=False, label="Samples")
+            ax.plot_surface(*source, color="#D55E00", alpha=0.3, linewidth=0)
+            ax.scatter(*center, color="#D55E00", s=20, label="Source")
             if panel == 0:
                 corners = np.array(list(product(*bounds)))
                 for v, w in combinations(corners, 2):
@@ -472,22 +650,26 @@ def save_sphere_samples(sphere, output_dir=None):
                                           center + 1.12*sphere["radius"]))
             ax.set(xlabel="x", ylabel="y", zlabel="z", xlim=limits[0], ylim=limits[1],
                    zlim=limits[2], title="Physical domain" if panel == 0 else "Sphere samples")
-            ax.set_box_aspect(limits[:, 1] - limits[:, 0])
+            ax.set_box_aspect(limits[:, 1] - limits[:, 0], zoom=.85)
+            from matplotlib.ticker import MaxNLocator
+            for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+                axis.set_major_locator(MaxNLocator(4))
             ax.view_init(elev=22, azim=32)
             ax.grid(False)
             for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
                 axis.pane.fill = False
-            ax.legend(fontsize=8, loc="upper left")
+            ax.legend(fontsize=10, loc="upper left")
         fig.suptitle(f"Sphere | R={sphere['radius']:g} | {len(points)} samples")
         if output_dir is None:
             output_dir = Path(__file__).resolve().parents[1] / "outputs"
         path = Path(output_dir) / "sphere_samples.png"
         path.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(path, dpi=180)
+        save_figure(fig, path)
         plt.close(fig)
     return path
 
 
+@scientific_plot
 def save_dielectric_geometry(vertices, faces, physical_bounds, source_center,
                              source_radius, path):
     """Save a mesh/source preview inside the physical box (display only)."""
@@ -497,7 +679,7 @@ def save_dielectric_geometry(vertices, faces, physical_bounds, source_center,
 
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with plt.style.context("dark_background"):
+    with plt.rc_context(SCIENTIFIC_STYLE):
         fig = plt.figure(figsize=(7, 7))
         ax = fig.add_subplot(111, projection="3d")
         surface = Poly3DCollection(vertices[faces], facecolor="orange",
@@ -507,7 +689,7 @@ def save_dielectric_geometry(vertices, faces, physical_bounds, source_center,
         for i, first in enumerate(corners):
             for second in corners[i + 1:]:
                 if np.count_nonzero(first != second) == 1:
-                    ax.plot(*np.array([first, second]).T, color="cyan", linewidth=0.7)
+                    ax.plot(*np.array([first, second]).T, color="#73808C", linewidth=0.7)
         theta = np.linspace(0, np.pi, 16)
         phi = np.linspace(0, 2 * np.pi, 24)
         x = source_center[0] + source_radius * np.outer(np.sin(theta), np.cos(phi))
@@ -518,6 +700,101 @@ def save_dielectric_geometry(vertices, faces, physical_bounds, source_center,
                xlabel="x", ylabel="y", zlabel="z", title="Bunny + source | physical domain")
         ax.set_box_aspect(np.diff(physical_bounds, axis=1).ravel())
         fig.tight_layout()
-        fig.savefig(path, dpi=160)
+        save_figure(fig, path)
         plt.close(fig)
+    return path
+
+
+def sample_e_magnitude(electric, centers, max_points=32):
+    """Display-only |E| at common cell centers, then subsample each axis.
+
+    Average native Yee components first: |E|=sqrt(Ex**2+Ey**2+Ez**2).
+    Returns coordinate axes and a float32 magnitude array. Solver data unchanged.
+    """
+    if max_points < 2:
+        raise ValueError('max_points must be at least 2.')
+    indices = [np.unique(np.linspace(0, len(q)-1, min(len(q), max_points)).astype(int))
+               for q in centers]
+    selection = np.ix_(*indices)
+    components = cell_center_fields(electric, 'E')
+    magnitude = np.sqrt(sum(component[selection]**2 for component in components))
+    return tuple(q[i] for q, i in zip(centers, indices)), magnitude.astype(np.float32)
+
+
+def save_e_magnitude(result, axes, frames, path):
+    """Offline, rotatable |E| volume with time slider and fixed global scale.
+
+    Frames are (time, magnitude) pairs on the same display axes. Transparent
+    nested isosurfaces show magnitude only, not direction or wave trajectories.
+    Fixed log1p display mapping reveals weak fields; the colorbar shows |E|.
+    Values below 0.01% of the sampled space-time peak are hidden, not zero.
+    """
+    import plotly.graph_objects as go
+    from itertools import product
+
+    if not frames:
+        raise ValueError('At least one frame is required.')
+    peak = max(float(values.max()) for _, values in frames)
+    scale = max(peak, 1e-30)
+    # Fixed across all times; invert this mapping for the colorbar labels.
+    floor = scale * 1e-4
+    log_range = np.log1p(scale / floor)
+    def display(values):
+        return np.log1p(values / floor) / log_range
+    ticks = np.linspace(0, 1, 5)
+    x, y, z = np.meshgrid(*axes, indexing='ij')
+    # Start at the strongest recorded frame so opening the file is informative.
+    initial = int(np.argmax([values.max() for _, values in frames]))
+    volume = go.Volume(
+        x=x.ravel(), y=y.ravel(), z=z.ravel(), value=display(frames[initial][1]).ravel(),
+        isomin=np.log(2)/log_range, isomax=1, cmin=0, cmax=1,
+        colorscale='Inferno', opacity=.12, surface_count=18,
+        caps=dict(x_show=False, y_show=False, z_show=False),
+        colorbar=dict(title='|E| (log)', tickvals=ticks,
+                      ticktext=[f'{floor*np.expm1(t*log_range):.2g}' for t in ticks]), name='|E|', hoverinfo='skip')
+    fig = go.Figure(volume)
+    for bounds, name, color in [(result['bounds'], 'Box', 'gray'),
+                                (result.get('physical_bounds', result['bounds']),
+                                 'Physical domain', 'cyan')]:
+        corners = np.array(list(product(*bounds)))
+        lines = []
+        for i, first in enumerate(corners):
+            for second in corners[i+1:]:
+                if np.count_nonzero(first != second) == 1:
+                    lines.extend([first, second, [None, None, None]])
+        lines = np.array(lines, dtype=object)
+        fig.add_trace(go.Scatter3d(x=lines[:, 0], y=lines[:, 1], z=lines[:, 2],
+                                  mode='lines', line=dict(color=color, width=2),
+                                  name=name, hoverinfo='skip'))
+    fig.frames = [go.Frame(name=str(i), traces=[0],
+                          data=[go.Volume(value=display(values).ravel())],
+                          layout=dict(title=dict(text=f'|E| · t = {time:.4g}')))
+                  for i, (time, values) in enumerate(frames)]
+    immediate = dict(mode='immediate', frame=dict(duration=0, redraw=True),
+                     transition=dict(duration=0))
+    steps = [dict(method='animate', label=f'{time:.3g}', args=[[str(i)], immediate])
+             for i, (time, _) in enumerate(frames)]
+    scene = dict(aspectmode='data', dragmode='orbit', uirevision='fixed-camera',
+                 bgcolor='black')
+    for d, axis in enumerate('xyz'):
+        scene[axis+'axis'] = dict(title=axis, range=result['bounds'][d].tolist(),
+                                  showbackground=False, gridcolor='#333333')
+    fig.update_layout(
+        template='plotly_dark', paper_bgcolor='black', scene=scene,
+        title=f'|E| · t = {frames[initial][0]:.4g}',
+        margin=dict(l=0, r=0, t=65, b=110),
+        legend=dict(x=0, y=1),
+        annotations=[dict(text='Drag: rotate · Scroll: zoom · Fixed scale · Below 0.01% peak hidden',
+                          x=.5, y=1.04, xref='paper', yref='paper', showarrow=False)],
+        sliders=[dict(active=initial, steps=steps, currentvalue=dict(prefix='t = '),
+                      pad=dict(t=35))],
+        updatemenus=[dict(type='buttons', direction='left', x=.05, xanchor='left', y=-.12, buttons=[
+            dict(label='Play', method='animate', args=[None, dict(
+                fromcurrent=True, frame=dict(duration=150, redraw=True),
+                transition=dict(duration=0))]),
+            dict(label='Pause', method='animate', args=[[None], immediate])])])
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fig.write_html(path, include_plotlyjs=True, auto_play=False,
+                   config=dict(scrollZoom=True, displaylogo=False))
     return path

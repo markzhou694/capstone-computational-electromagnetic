@@ -1,8 +1,650 @@
 # Shared project status
 
-Last reviewed: **2026-11-25**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+Last reviewed: **2026-11-29**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+
+## Author-supplied introduction edited
+
+Section1.1 now follows Xiaodi's supplied prose: whole-space vacuum background,
+bounded dielectric inclusion, normalized mu=1, full Maxwell/constitutive system,
+zero initial fields, localized separable causal current, and interface conditions.
+Clarified finite-band idealization of material properties, initial versus later
+charge, no-free-sheet assumption and outgoing exterior. Other draft sections
+remain open. Source citations checked in primary Meep documentation. Nine-page
+PDF and portable ZIP independently compile with identical text and clean logs.
+No solver or numerical-data change.
+
+## Clean working draft and complete Maxwell formulation
+
+Supersedes the annotated scaffold below. Removed all visible writing/proof
+instructions and long source comments. The model now states all four Maxwell
+equations, D=epsilon E and B=mu H, the mu=1 reduced system, continuity, initial
+data, material-interface conditions and outgoing exterior/finite-wall assumptions.
+The draft retains section headings, core equations and unchanged numerical
+figures/tables; authors write remaining prose and discussion. Only brief source
+comments mark derivations. Eight-page PDF inspected; independent ZIP build
+matches, with clean logs. No solver or saved numerical-data changes.
+
+## Author-written report scaffold
+
+The active PROJECT_SUMMARY is now an eight-page author writing template, not a
+completed report. Numbered section files retain the direct-workflow scope and
+mu=1 assumptions. WRITE/SHOW/CHECK-CITE annotations leave prose and short
+arguments to the authors. P1--P6 cover FFT separation, grid estimate, one Yee
+update, equivalent-current signs, delay/patch quadrature and self-convergence.
+PML and full dipole/potential formulas are citation tasks, not full derivations.
+Saved figures/tables are unchanged; interpretation is left to the authors.
+Previous complete PDF/source preserved as PROJECT_REFERENCE_DRAFT.pdf and
+PROJECT_REFERENCE_DRAFT_LATEX.zip. Local and independent ZIP builds match,
+all pages visually checked. No solver, data, Overleaf-account or numerical run changes.
+
+## Direct-workflow report and Overleaf sections
+
+The current report has eight pages including a clickable contents page, with
+constant normalized mu(x)=1 and variable epsilon(x); the exterior uses epsilon_b.
+Spherical-mode exposition/results are deferred from this report; existing modal
+code and data remain intact. Eleven files in docs/project_summary_sections/
+organize the main TeX into model, grid, Yee/PML, extraction, direct integration,
+verification, homogeneous/nonuniform results, scope and references. Standard
+numbered section/subsection commands and labels support navigation and editing.
+PDF and complete source ZIP compiled and checked locally, including an independent
+extracted-ZIP build. No Overleaf account upload or FDTD run was performed.
+
+## Concise project report
+
+PROJECT_SUMMARY.pdf now has seven pages instead of 22. Main equations, independent
+verification and numerical limitations remain; PML is one paragraph citing Jin.
+Added the latest completed 136/204/306 nonuniform summary as a separate frozen
+snapshot. Spherical-mode exposition explains projection, propagation and vector
+reconstruction; its saved evidence still uses exact sphere input, not FDTD input.
+PDF rendered/inspected, warning-free build, independent ZIP compile with identical
+extracted text, and both evidence manifests checked. No FDTD rerun or solver edit.
+The previous report-revision descriptions below are historical.
+
+## Latest nonuniform results and grid-labeled plots
+
+The completed saved run uses total cells136^3/204^3/306^3, refinement ratio1.5,
+common558 steps, sphere radius0.4441176471 and dielectric epsilon1.5.
+Observed p for E/H/Et/Ht:1.77146/1.74988/1.76068/1.73974. Medium-fine relative
+space-time differences are0.31002/0.40631/0.38277/0.40435 percent; these are
+self-differences, not measured exact errors. Both plot pairs now display actual
+saved grid counts and explicitly include PML cells. Plot API accepts counts
+from results, not mutable settings. Recomputed metrics match saved CSV; geometry
+and common times checked; real plots visually inspected; existing mocked output
+test passed. No FDTD rerun, material smoothing implementation or report rewrite.
+Current material assignment remains binary native-Yee sampling (staircasing).
+Earlier ratio1.25 descriptions below record prior configurations.
+
+## Shared-problem sphere self-convergence — gentle refinement implemented
+
+`src/fdtd/nonuniform_sphere_convergence.py` reads fdtd_3d settings and invokes
+configure_grid(apply=False). REFINEMENT_RATIO=1.25 now replaces doubling;
+interior counts round up to even values. Physical bounds/sphere stay fixed;
+whole-cell PML padding can move the outer PEC wall by less than one fine cell.
+Actual grids/bounds are printed and saved. One common timestep satisfies all
+three CFL limits and gives identical recording times. Observed order uses the
+actual unequal spacing ratios; Richardson estimates concern spatial error at
+fixed dt, not total temporal/PML error. No physical settings changed on disk.
+
+Four targeted tests passed including shared planner forwarding, PML geometry,
+common times, native sampling, unequal-ratio known orders and output pipeline.
+Three actual one-step smoke solves passed using temporary N24/32/38 grids and
+eps contrast1.2. No production sweep or measured convergence result is claimed.
+
+Console progress now shows grid1/3 through3/3, a bar, step count, percentage,
+elapsed stepping time and ETA. Updates are throttled to0.5s; initialization is
+announced separately. A real one-step run with/without the callback produced
+identical E/H/times. No full experiment was rerun.
+
+### Extraction-sphere clearance enforced
+
+The convergence entry now automatically encloses source and declared material
+geometry with a coarse-cell-diagonal collar, and leaves the same collar before
+PML. Invalid manual radii/no feasible gap fail before FDTD. Native epsilon/mu
+samples throughout the collar/exterior are checked on every mesh using the
+existing exterior_materials helper. Six targeted tests passed, including all
+six Yee component interpolation corners on three meshes, unsafe/manual/no-gap
+cases, offset material and an unreported external inclusion.
+
+Current live preflight (eps sphere1.5, energy99%, phase1deg) gives N136/170/216,
+allowed radius (0.32547134,0.56276396), selected R0.44411765. No FDTD rerun.
+The earlier saved sweep at R0.31911765 remains unchanged; its coarse interpolation
+crossed the interface. This fixes that geometry issue without claiming restored
+second-order convergence. Shared source/material/phase parameters unchanged.
+
+## Mathematical project summary — LaTeX and PDF delivered
+
+### Familiar notation revision (current PDF: 22 pages)
+
+At the user's request, the report now starts surface equivalence from Schneider's
+boundary conditions and uses textbook A/F/Phi potentials with correct material
+factors. Removed U[f], the custom wave-operator shorthand, A_J/A_M and the
+abstract error-map identity. Relative L2 errors and quadrature are written
+explicitly; grid symbols follow CFL, f_max and Delta phi_tol. Supplied course
+notes Sections8–10 are cited with their opposite phasor convention explained.
+Spherical-mode propagation is labeled an additional derivation, not a course
+quotation. Jin's PML formulation is retained.
+
+Validation: 22-page warning-free PDF, rendered page review, independent three-pass
+ZIP compilation with identical extracted text, frozen archive bytes unchanged.
+Explicit Maxwell kernels and dipole derivation compared unchanged to prior TeX.
+No solver edits or FDTD rerun; no publication. Remote fetch failed DNS.
+
+
+Added `docs/PROJECT_SUMMARY.tex`, the compiled PDF, a portable
+`PROJECT_SUMMARY_LATEX.zip`, build README and report-specific figure/data assets.
+The prior dated progress draft is unchanged. Concise English narrative is paired
+with explicit derivations of Yee updates/PML recurrence, surface equivalence,
+retarded Maxwell kernels, sphere quadrature, dipole fields/source deposition,
+spectral-energy selection, 3D dispersion-based grid sizing and spherical modes.
+
+During this task the active saved sphere sweep was observed as
+N=48,54,60,66,72,78,84 with phase tolerance10 degrees and CFL=.95. This supersedes
+the preceding presentation snapshot for the report; authorship of the intervening
+settings/results change is unknown. The report freezes those records and keeps
+the earlier N120 observer benchmark separate. No simulations were rerun.
+
+Validation: matching CSV/NPZ values and frozen hashes; observer percentages;
+five existing analytic/modal checks with FDTD forbidden; warning-free two-pass
+LaTeX build; rendered page inspection including mathematical glyphs; independent
+compilation of the ZIP with identical extracted text on all17 pages. Preparation
+script: `src/scripts/prepare_project_summary.py`. Git fetch failed DNS; the report
+describes local evidence only. No publication or solver-code modifications.
+
+### Textbook PML exposition revision
+
+Section 2.3 now follows Jin (2010), section 8.5.3, printed pp. 323–327:
+matched tensors, auxiliary D/B, explicitly centered B/H/D/E recurrences,
+zero-loss Yee limit, code coefficient scaling and polynomial-loss design.
+The existing solver already implements this formulation; solver and saved data
+were not changed. Checked the book equations against `_pml_step` in three
+backgrounds, both field branches and all cyclic components; maximum difference
+8.88e-16, including zero-loss checks. This checks algebra, not PML reflection.
+Revised PDF is 20 pages; affected pages rendered and remaining pagination
+reviewed. Source archive compiled independently (three passes to settle labels),
+with identical extracted text and no remaining LaTeX warnings. No simulations.
+
+## Presentation figure collection — rendered from saved results
+
+Codex for Xiaodi: added a shared scientific Matplotlib style and a render-only
+refresh entry at `src/scripts/refresh_presentation_figures.py`. Updated the
+ordinary plotting functions and separated sphere plotting from numerical-result
+saving. Fifteen figure pairs (300 dpi PNG plus vector PDF) are available in
+`src/outputs/presentation/`, grouped by experiment with a source-hash manifest.
+Original NPZ/CSV files and experiment parameters were preserved. The active
+sphere CSV now contains seven even grids N=68,78,86,94,102,112,120; these were
+already saved before this plotting task. No new FDTD experiment was run.
+
+Checks: syntax; refresh with solver forbidden; plotted sphere values equal the
+saved data after percentage conversion; style restoration; tiny synthetic
+PNG/PDF/GIF renderer smoke check; source hashes; all fifteen PDF page/text checks;
+visual review of all PNGs, convergence grayscale and a rendered convergence PDF.
+The fitted convergence orders are measured from existing data, not new results.
+Current-source FFT is recomputed separately and is not the dipole benchmark.
+Old volume animations and final PML slices were not regenerated because their
+raw arrays are not archived; the updated style applies on the next normal run.
+The HTML viewer is unchanged. No commit or publication.
+
+## Even-grid entry preview repaired
+
+Live reinspection found the entry preview still using the old ceil formula,
+while the backend used even counts. The entry now calls the same helper;
+regression checks explicitly cover printed counts and duplicate rejection.
+Three non-simulation checks passed. No experiment outputs were regenerated.
+
+## Even sphere-convergence grids — code checked
+
+Each requested count now rounds upward: N=2*ceil(N0*refinement/2).
+Entry previews and actual solves share even_grid_count. For N0=62 the counts
+are62,70,78,86,94,102,110. Three non-simulation tests passed, including
+solver-boundary interception. No experiments or outputs were regenerated;
+the user runs them. Saved tolerance6 degrees and prior outputs are preserved.
+
+## Separate sphere convergence entry — code checked, experiments user-run
+
+Owner: Xiaodi; actor: Codex; main0fcf6f1. User requested a short standalone
+sphere-convergence file and explicitly deferred experiments to themselves.
+Created src/fdtd/sphere_convergence.py (76 lines): editable settings, shared
+configure_grid, seven-grid loop, errors/orders and output saving. It reuses
+sphere_error_analysis.py for numerical kernels; no old two-box logic is copied.
+err_analysis.py again contains only its original PML/reference workflow;
+all original function bodies and names match the pre-sphere-change backup.
+Math and execution instructions updated in src/README.md.
+
+The preceding seven-grid experiment was interrupted with Ctrl-C (exit130)
+on this request; existing completed outputs were retained. The seven-case
+sweep is NOT claimed complete. No additional solver runs were launched.
+Validation consisted only of AST syntax checks and three non-simulation tests:
+mocked seven-grid routing, exact-power-law observed order and analytic sphere
+norms, with yee_solver.solve forbidden by a raising sentinel. All passed.
+The source/PML comparison policy and previously documented failing legacy
+assertions are unchanged. Run sphere_convergence.py when ready for experiments.
+
+## Sphere-field verification with phase-selected grids — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex; main0fcf6f1. err_analysis.py now defaults to
+ANALYSIS_MODE="sphere", dispatching to src/fdtd/sphere_error_analysis.py.
+Original PML functions are preserved verbatim (old main renamed main_pml);
+mode="pml" selects that historical test. The homogeneous dipole benchmark
+uses the actual Yee solver, normalized dipole deposition, native component
+interpolation and aligned H. Exact fields enter only error evaluation.
+It measures full E/H and n-cross-E/H on R=.325 with area-weighted norms.
+No exterior reconstruction or dielectric-sphere validation is claimed.
+
+Shared fdtd_3d.configure_grid accepts explicit benchmark settings and
+apply=False; it chooses from p_dot's spectrum and L=RADIUS without modifying
+ordinary example globals. The ordinary no-argument behavior is retained.
+Preserved saved freq.PHASE_TOL_DEG=3 (intervening authorship unknown).
+At energy retention99.99%, cutoff3.46875, c1, h_limit=.023112323, the selected
+N is87, actual h=.022988506. Default refinement factors(1,1.25,1.5) give
+N87/109/131. Set(1,) for one solve. Full mathematical derivation and error
+normalizations are in src/README.md, Sphere-field verification.
+
+Actual three-grid runs completed with T_END2, CFL.95, epsilon=mu=1,
+24x48 sphere points, point moment(1,-1,1), duration1, box[-1,1]^3 and PML.4.
+Relative space-time L2 errors in percent [E,H,Et,Ht]:
+N87 [.848122,.990424,.848483,.978765];
+N109 [.539094,.644130,.539455,.636785];
+N131 [.384180,.428583,.392810,.422101]. All decrease; observed adjacent
+orders range1.73-2.24, not a proven universal order. PNG error/convergence
+plots were rendered and inspected; NPZ/CSV stored under
+src/outputs/sphere_verification/. No spatial histories beyond scalar norms
+are stored. PML effects remain included; this test does not isolate them.
+
+Validation:24 focused tests passed (sphere5, auto-grid5, spectrum9, existing
+FDTD dipole5), including real solver refinement and moment conservation.
+The old nonuniform PML suite still has two failing subcases: its assertion
+expects a50-step margin while the saved implementation uses20. Reproduced
+both failures with the pre-task backup, and preserved that unrelated policy.
+No claim that the entire repository test suite passes. Hash/AST checks
+confirmed unrelated Python code and ordinary source/material functions
+unchanged. Remote fetch failed DNS; no publication or memory edits.
+
+## Active sphere material — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex; main at 0fcf6f1. User reported that changing
+SPHERE_EPSILON to 2 left automatic sizing at 108 cells. Disk inspection found
+SPHERE_EPSILON=2 but epsilon(default=True) returned uniform DEFAULT_EPSILON=1.
+Changed epsilon's default to False and documented the branch selection, so
+both sizing and solve use the intended sphere. Kept all material values and
+geometry unchanged. Verified center epsilon2, exterior epsilon1, explicit
+uniform override1 and identical material callable in solver settings.
+Actual setup now gives speeds(.70710678,1), cutoff4.75, h_limit=.010043889,
+actual h=.01, cells(200,200,200), PML40 and thickness.4. Fourteen focused
+tests passed; no full 200-cubed simulation was run. Earlier results below
+used the uniform material and remain historical.
+
+## Automatic grid selection in fdtd_3d — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex; main at 0fcf6f1. AUTO_GRID=True now calls
+configure_grid() before the main FDTD run. The existing saved 50-cell counts
+are initial material-sampling/minimum counts; their change from the earlier
+100-cell record has unknown authorship. Accuracy and FFT controls remain in
+freq.py. The algorithm computes the full-pulse energy cutoff, samples native
+Yee materials, estimates h, rounds N upward and checks the new grid's material
+extrema until the count settles. It updates NX/NY/NZ and PML_CELLS in memory.
+Set AUTO_GRID=False for manual counts. Currently automatic sizing requires a
+cubic box. get_simulation_settings remains a pure reader for analysis scripts.
+
+Actual saved settings select (108,108,108), cutoff4.75, speed bounds(1,1),
+h_limit=.018620316 and actual h=.018518519. PML thickness .4 becomes 22 cells
+(actual .40740741); the inner interface shifts with rounding. Outer bounds,
+material/source functions and solver remain unchanged. FFT arrays match the
+pre-task outputs exactly. Fourteen focused tests passed, including a small
+actual Yee/PML solve, script-entry source isolation, solver handoff, manual
+mode, material contrast and exact dispersion checks. No full 108-cubed run
+or animation export was performed. Source/interface and PML errors still
+need separate checks; sampled bounds can miss subgrid features. Fetch failed
+DNS; no commit/push. Earlier sections describe historical behavior.
+
+## Material-based grid-spacing estimate — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex; main at 0fcf6f1. freq.py now derives speed
+bounds from epsilon on native E edges and mu on native H faces, using the
+current full computational grid and the solver's sample_material function.
+Removed manual WAVE_SPEED. Separate extrema give conservative sampled bounds:
+c_min=1/sqrt(epsilon_max*mu_max), c_max=1/sqrt(epsilon_min*mu_min).
+The slow bound determines lambda_min; the fast bound determines the nominal
+CFL timestep. The phase factor is now 1-(c_min/c_max)^2*cfl^2/3.
+This is a local homogeneous-dispersion estimate, not a global heterogeneous
+error guarantee. Material features between grid samples may be missed.
+
+Nine focused tests passed, including exact axis-dispersion comparisons,
+constant/piecewise media, separated extrema and native Yee sampling shapes.
+Actual saved medium gives c_min=c_max=1 and h=.018620316 with cutoff4.75,
+phase tolerance5 degrees and distance.325. A separate in-memory epsilon4
+sphere in epsilon1 background, mu1, gives bounds(.5,1) and h=.005724142833.
+FFT arrays and spectrum PNG are unchanged. Source, solver, PML, plotting
+code and all unrelated Python hashes are unchanged. Sentinels verified no
+FDTD solve or spatial-current sampling. No automatic grid edit or publication.
+Earlier entries below retain their historical settings and results.
+
+## Phase-based grid-spacing estimate — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex; main at 0fcf6f1. freq.py now prints h from the
+computed energy cutoff and a leading-order cubic Yee phase-dispersion formula.
+Editable PHASE_TOL_DEG=5, PROPAGATION_DISTANCE=.325 and WAVE_SPEED=1 are at the
+top; CFL is read from fdtd_3d.py (.95). Axis propagation supplies the largest
+leading-order directional factor. This is a homogeneous-medium estimate,
+not an exact error bound or automatic solver-grid modification. PML remains
+unchanged at the user's request.
+
+Intervening saved FFT settings DT=.0001 and ENERGY_FRACTION=.9999 are retained
+(authorship unknown). Actual run: f_max=4.75, retained99.9903%, lambda_min=
+.210526, h_estimate=.018620316. Six focused tests passed, including comparison
+with the exact axis dispersion at a small phase tolerance and scaling checks.
+FFT arrays and cutoff match pre-edit values; source, solver and unrelated
+Python file hashes are unchanged. Plot labels now display 99.99% accurately,
+and the regenerated PNG was visually inspected. No FDTD solve or Git publish.
+Earlier entries below retain their historical parameters/results.
+
+## 99% waveform spectral-energy cutoff — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex; main at 0fcf6f1. freq.py now computes the
+cumulative trapezoidal integral of abs(g_hat)**2 over the full computed
+positive-frequency band. ENERGY_FRACTION=.99 selects the first frequency
+node with at least 99% retention; a zero waveform has no relative cutoff.
+The existing four-array FFT return contract remains unchanged. The plot
+includes cumulative energy, the target and a cutoff marker; F_MAX remains
+only a display limit. Source and Yee solver are unchanged.
+
+Current saved DT=.1 (an intervening change from the earlier .00001 record),
+END_TIME=None -> 2, ZERO_PADDING=16. Measured cutoff 2.53125 cycles/time unit,
+99.1505678% retention over [0,5]. At DT=.05/.025/.001 the same selected
+frequency node retains 99.0770198%/99.0725271%/99.0722299% respectively.
+Four focused tests passed, including exact integrals on nonuniform grids,
+scale/phase invariance, target crossing and zero/invalid input. Parseval
+checks and comparison of all original FFT outputs passed; the three-panel
+PNG was regenerated and visually inspected. No FDTD solve or filtering.
+The metric concerns the sampled waveform, not an electromagnetic error bound.
+
+## Direct temporal-waveform FFT — verified locally, 2026-11-28
+
+Owner: Xiaodi; actor: Codex side conversation; main at 0fcf6f1. User requested
+transforming g(t) directly. src/fdtd/freq.py now calls current_waveform(t),
+without custom_current or a spatial point. current_spectrum(dt, end_time)
+returns four one-dimensional arrays: times, waveform, frequency and complex
+spectrum. save_current_spectrum in plot_fields.py now exports two dark panels
+for g(t) and abs(g_hat). src/README.md documents the changed contract.
+The saved DT=.00001, END_TIME=None, F_MAX=30 and ZERO_PADDING=16 are preserved.
+
+Known DC/cosine/sine coefficients, direct complex-exponential summation,
+zero signal and invalid sampling checks passed. The actual main run used
+200000 samples over [0,2), yielding 1600001 spectral values and regenerated
+src/outputs/current_spectrum.png; visually checked. With the saved parameters,
+g(t)=(1-cos(4*pi*t))/4 on (0,1); coefficients at f=0 and f=2 match .25 and
+-.125 within 1e-12. Raising sentinels verified no custom_current sampling or
+Yee solve ran. Source hashes and comparison outside save_current_spectrum
+confirm unrelated Python files/functions unchanged. No Git mutation or push;
+read-only remote PR review found none. Prior source/component spectrum notes
+below describe the superseded interface. F_MAX is a display limit, not a
+frequency cutoff, and direct g(t) interpretation assumes separability.
+
+## Current-spectrum cleanup — verified locally, 2026-11-27
+
+Owner: Xiaodi; actor: Codex; main at 0fcf6f1. The existing temporal source
+factor is now current_waveform(t) in src/fdtd/fdtd_3d.py. custom_current
+calls it, preserving the implemented cosine waveform; stale sine comments
+were corrected. src/fdtd/freq.py has a shorter array/FFT contract, an explicit
+ZERO_PADDING setting and the justification J_hat(x,f)=F(x)*g_hat(f).
+The existing current_spectrum API and component plots are retained.
+
+Verified exact agreement with the saved pre-edit current/FFT arrays at three
+probes and two sampling settings; verified separability and the Fourier sign
+and dt scaling against an explicit exponential sum. Invalid sampling checks
+passed. Plot rendered and visually inspected using the sci environment;
+no FDTD solve ran. All other Python source hashes are unchanged. Remote
+fetch failed DNS; connector reports no open PRs. These edits are local only.
+
+## Reference-style LaTeX formatting — verified locally, 2026-11-27
+
+Owner: Xiaodi; actor: Codex; local main at 0fcf6f1. User requested that the
+complete existing electromagnetic report match physical_informed_iter_solver.pdf.
+Only typography, pagination and source packaging are in scope. The original
+26 November scientific content, data and figures remain the report snapshot.
+Updated PROJECT_PROGRESS_DRAFT.tex/.pdf and the portable
+PROJECT_PROGRESS_LATEX.zip, with build instructions in
+PROJECT_PROGRESS_LATEX_README.md. The 15-page report uses Letter paper,
+12-point Palatino body/math, Helvetica headings, thin rules and plain page
+numbers. Its preamble was reconstructed from the reference PDF; the original
+reference .tex was not available.
+
+Verification: two-pass pdfLaTeX compilation and visual inspection of all
+15 pages; changed pages re-inspected after pagination fixes. No overfull
+boxes, missing glyphs or undefined references. Normalized body wording is
+unchanged, as are all 27 displayed equations, six table bodies, three figure
+assets and 29 protected files. The five-member source ZIP compiles in an
+independent directory and produces identical per-page extracted text.
+Missing Palatino/Pazo and Helvetica font packages were installed into the
+existing TinyTeX installation. No numerical code or simulation was changed;
+later spherical-harmonic results were not added to this dated report snapshot.
+
+## Spherical-harmonic dipole benchmark — verified locally, 2026-11-26
+
+Owner: Xiaodi; actor: Codex; main, base 0fcf6f1. New independent entry point
+src/fdtd/spherical_dipole_check.py uses exact dipole sphere E/H, real spherical
+harmonic projection and outgoing Maxwell radial propagation. The radial
+transfer is a causal rational ODE plus a delay, with all near-field terms.
+It uses no FFT or direct Green-function surface sum. project_surface accepts
+the existing sphere-history format; reconstruct_fields receives only modes
+and does not consult the source or analytic observer field.
+
+Default measured run: R=.325, centered P0=(1,-1,1), duration1, epsilon=mu=1,
+POINT=(.45,.10,.05), L_MAX=1, 32x64 angular samples, dt=.005 and sphere times
+[0,2.5]. Observation times are [.13868092477478522,2.638680924774785]. Relative
+time-L2 E/H errors are .0007229818798963905/.0007497355067637515 (ratios),
+or .072298%/.074974%. Peak-normalized maxima are .0007284292974638683 and
+.0007116211740123115. Calculation took .236 s excluding plots in this run;
+no comparable direct-integral timing or speedup is claimed. Two dark PNGs
+and spherical_dipole_validation.npz are in src/outputs/spherical_dipole/.
+
+Six new tests passed (2.463 s), covering angular orthogonality, both TE/TM
+polarizations, nonunit material constants, polar observer directions, time
+and angular refinement, displaced-source truncation and input/time coverage.
+The extended zero-reference test also passed (.038 s). Eight existing
+analytic-integral tests passed (1.933 s). With source offset (.08,-.04,.02),
+32x64 samples and dt=.0025, increasing L_MAX=1,2,4,6 reduces E/H errors from
+.404825/.453203 to .000941173/.000950761. This exercises higher modes, unlike
+the centered dipole. Saved default metrics were independently recomputed.
+
+Plotting remains in plot_fields.py with an optional method_label; its default
+Integral legend is preserved. All other pre-existing source/test files match
+the pre-task hashes. Assumptions include zero initial fields, zero net charge,
+a homogeneous source-free exterior and outgoing data. Centered numerical
+differentiation can smear a sampled wavefront by one timestep. High-order
+conditioning and actual FDTD-fed modal validation remain untested. No solver
+edits, FDTD run, staging, commit or publication were performed for this task.
+
+## LaTeX progress report — 2026-11-26
+
+Converted the approved English draft to docs/PROJECT_PROGRESS_DRAFT.tex and
+rebuilt docs/PROJECT_PROGRESS_DRAFT.pdf with pdfLaTeX. The 13-page report now
+has native, editable mathematics: all 27 displayed equations are retained
+verbatim, together with the same six tables, three figures and numerical
+results. Future report edits should use the .tex source; the earlier .md
+and ReportLab builder remain unchanged as the previous-format snapshot.
+
+docs/PROJECT_PROGRESS_LATEX.zip contains the .tex source, all required figure
+assets and docs/PROJECT_PROGRESS_LATEX_README.md (at the archive root).
+It can be uploaded directly to Overleaf or compiled locally with pdfLaTeX.
+The extracted ZIP compiled independently twice, and its 13-page text matches
+the reviewed PDF. All pages were visually checked; there are no overfull
+boxes, missing references or compile errors. Key numerical values and source
+hashes were checked. No solver changes, simulations, commits or publication.
+
+## English project-progress draft — 2026-11-26
+
+Prepared docs/PROJECT_PROGRESS_DRAFT.pdf (13 pages) and its editable English
+source, docs/PROJECT_PROGRESS_DRAFT.md. The draft covers the original goal,
+Maxwell/Yee equations, PEC/PML and reference comparisons, variable materials,
+optional bunny geometry, sphere extraction, retarded surface reconstruction,
+analytic verification, measured results, limitations and next experiments.
+Three figures are retained in docs/project_progress_figures/; the compact
+evidence manifest is docs/PROJECT_PROGRESS_DRAFT_DATA.json. The reproducible
+document builder is src/scripts/build_project_progress_pdf.py.
+
+Latest saved full-workflow evidence now uses 120^3 cells in [-1,1]^3,
+256x256 sphere points, h=1/60 and dt=2.5/372. Recomputed reconstructed E/H
+relative time-L2 errors are .5168189858% / .5194543631%. The report separates
+this saved run from the earlier fixed-16x32 grid-refinement experiment and
+the fixed-spacing 80^3/A=1 versus 120^3/A=1.5 boundary check below.
+The older entries remain historical records, not current parameter defaults.
+
+Every PDF page was rendered and visually checked; reported metrics were
+independently recomputed from saved arrays. No solver/test changes, new
+production simulations or test-suite rerun were made for this document.
+The source/test hashes match the pre-task snapshot. No commit or publication.
+
+## FDTD-to-surface analytic validation — 2026-11-26
+
+Owner: Xiaodi; actor: Codex; main, base 0fcf6f1; implemented and verified locally.
+New src/fdtd/fdtd_dipole_check.py runs the existing Yee solver with a discrete
+point-dipole current, extracts native-interpolated/time-aligned sphere E/H,
+and calls the existing retarded integrator. Exact fields are references
+only; no analytic fields overwrite numerical solution/surface samples.
+All benchmark parameters, including GRID_N=80, are at the file top.
+Source deposition preserves each component's integrated moment and centroid;
+the timestep-averaged current telescopes to zero final polarization. Finite
+source support shrinks with h; its discretization error is included.
+
+Actual default run: [-1,1]^3, 80^3 cells, h=.025, CFL=.7,
+dt=.0100806451613, 248 updates to T=2.5, epsilon=mu=1,
+P0=(1,-1,1), pulse duration1, R=.325, 32x64 sphere points,
+POINT=(.45,.10,.05), PML length .4, order3, target1e-10.
+Relative time-L2 E/H errors against the analytic dipole:
+- Sphere (area-weighted L2): .8708968882% / .8085024875%.
+- Direct FDTD point probe: 1.3271134223% / 1.3876435311%.
+- Reconstructed point fields: 1.1500812029% / 1.1523425558%.
+Solve plus callbacks took 14.040 s. Three PNGs and NPZ under
+src/outputs/fdtd_dipole/ were inspected; formulas and metadata match.
+
+Verified 13 analytic/FDTD-dipole tests (13.330 s), 10 existing reconstruction
+tests (6.086 s), plus the tightened source-stencil-clearance test (.154 s).
+At fixed 16x32 sphere sampling, grids 24,40,64 give decreasing surface,
+probe and reconstructed errors, approximately second order. Default-grid
+boundary check expanded to [-1.5,1.5]^3 / 120^3 cells, keeping h, dt, all
+248 steps, source, sphere, observer and PML thickness fixed. E/H relative
+time-L2 field changes were 5.56482e-6 / 5.33307e-6 at the direct probe and
+5.31793e-8 / 5.73547e-8 after reconstruction (ratios, not percentages).
+The expanded solve plus callbacks took 53.827 s. Measured refinement and
+boundary summaries are saved as grid_refinement.json/boundary_check.json.
+Boundary sensitivity is much smaller than total error in this experiment;
+this is evidence for the homogeneous dipole benchmark, not a universal
+solver guarantee or a claim of zero PML error.
+
+Original analytic-only checker remains; its exact functions now accept
+optional explicit parameters, retaining existing defaults and the user's
+128x128 sampling. Plotting stays in plot_fields.py (new stage-error plot,
+optional direct-probe overlay). Normal fdtd_3d/custom_current, Yee solver,
+field extraction, err_analysis and near-to-far files are unchanged from
+this task's snapshot. No staging, commit, publication or memory update.
+
+## Standalone analytic dipole check — 2026-11-26
+
+Owner: Xiaodi; actor: Codex; main, base 0fcf6f1; implemented and verified locally.
+New src/fdtd/analytic_dipole_check.py prescribes p(t)=P0*sin(pi*t/Tp)^4
+on 0<t<Tp, zero otherwise, and supplies exact homogeneous-medium sphere
+fields to the existing retarded integrator. Exact observer fields are an
+independent reference. This ideal point dipole is a separate source from
+custom_current; no FDTD solve or PML is used by the benchmark. Editable
+moment, material, sphere, observer and sampling constants are at its top.
+Plotting remains in plot_fields.py; the existing error plot now accepts an
+optional reference label (default FDTD), and a new plot shows all six signed
+field components against the exact values.
+
+Ran the configured analytic main: R=.325, point=(.45,.10,.05), epsilon=mu=1,
+P0=(1,-1,1), Tp=1, 32x64 sphere points, dt=.005, t=0..2.5 (501 records).
+Relative time-L2 E/H errors: .1276119268% / .1410636969%.
+Maximum peak-normalized E/H errors: .1123488198% / .1223425508%.
+Both PNGs and the parameterized NPZ are saved under
+src/outputs/analytic_dipole/ and were visually/data inspected.
+
+Eight new tests passed in 2.196 s; ten existing reconstruction tests passed
+in 4.747 s. Checks include moment derivatives, exact-field causality,
+nonunit-medium Maxwell curl residuals (about 1.4e-8), no FDTD/source calls,
+quadrature area, zero-reference metrics, invalid configurations, and
+angular/time convergence. At fixed dt=.0025, E/H relative time-L2 errors
+fell from (.0156927,.0184097) for 8x16 points to (.000921104,.00105339)
+for 32x64 points. At fixed 32x64 points, dt .04 -> .01 reduced errors from
+(.0415203,.0406081) to (.00316065,.00324090).
+
+This validates quadrature, time differentiation and delay interpolation,
+not the FDTD/custom-current/PML accuracy. Source/solver/extraction/analysis
+files and existing tests match the pre-task snapshot; user's GRID_N=160
+and 256x256 near-to-far settings remain. No commit or publication.
+
+## Editable near-to-far grid — 2026-11-26
+
+Owner: Xiaodi; actor: Codex; main, base 0fcf6f1; implemented and verified locally.
+src/fdtd/near-to-far-field.py now exposes GRID_N=120 at line 27.
+main uses (GRID_N,GRID_N,GRID_N) in the inherited computational box and
+recalculates PML cells from fdtd_3d.PML_length. GRID_N=None inherits NX,NY,NZ.
+Bounds, current, materials, duration and CFL still come from fdtd_3d.py.
+The user-editable 256x256 angular sampling and fdtd_3d's current 100^3,
+T_END=2, target-reflection=1e-12 settings were preserved.
+
+Verified main passes 120^3/24 PML cells, None passes 100^3/20 PML cells,
+invalid grid counts fail before solving, and a complete temporary 40^3 run
+produces matching grid/physical-bound metadata and finite validation metrics.
+Only main and the top-level setting changed in source; existing helpers and
+all other source/test files are unchanged. Production outputs were not
+regenerated. README updated; no commit or publication.
+
+## Retarded reconstruction point validation — 2026-11-26
+
+Owner: Xiaodi; actor: Codex; main, base 0fcf6f1; implemented and verified locally.
+Approved validation point: (0.45,0.10,0.05). One FDTD run now records both the
+sphere and direct native-interpolated E/H probe. validate_reconstruction
+compares them at identical solver times, without a waveform shift. Error
+formulas are documented beside the calculation. The new plot function in
+plot_fields.py saves peak-normalized vector errors and absolute-error/FDTD
+norms on log axes. Zero-reference relative metrics are NaN; saved data are
+not clipped. The default log display shows eight decades below the maximum.
+
+Ten relevant tests passed in 4.913 s: analytic spatial/time convergence,
+material/causality checks, exact agreement with an independent probe-only
+solve, one-solve recording, norm definitions and invalid point handling.
+Ran the actual saved configuration: 80^3 cells, CFL=.95, T_END=1.5,
+dt=.0136363636364, 110 updates, 111 records, R=.325 and 64x128 sphere points.
+The existing cosine custom_current and homogeneous epsilon=mu=1 were used.
+Relative time-L2 E/H errors were 1.225803% / .598658%; maximum peak-normalized
+errors were 1.551054% / .959176%. These are consistency errors against
+numerical FDTD, not exact-field accuracy. At the final time the instantaneous
+H ratio is 16.9573%, so the aggregate metrics are not per-time guarantees.
+
+Saved reconstruction_validation.npz and reconstruction_error.png in
+src/outputs/near_to_far_field/; inspected the plot and verified saved times,
+shapes, direct probe arrays and error formulas. The ordinary sphere/exterior
+outputs were refreshed by the same entry point. FDTD plus callbacks took
+6.889 s; far-observer and validation integration took .756 s and .763 s.
+Existing kernels, old plotting functions, solver, source/settings and
+unrelated edits are preserved. Files: src/fdtd/near-to-far-field.py,
+src/fdtd/plot_fields.py, src/tests/test_near_to_far_field.py, src/README.md
+and project records. No commit or GitHub publication in this task.
+
+## Sphere sampling without redundant poles — 2026-11-26
+
+Owner: Xiaodi; actor: Codex; local work on main, base 0fcf6f1.
+The user requested removal of the two zero-weight pole samples while
+reviewing the radius, area weights, interpolation and retarded-time logic.
+Implemented in the shared sampler, preview, quadrature and affected tests.
+New histories have Ns=N_THETA*N_PHI; polar-cap areas remain in the existing
+latitude weights. Per-point delays, interpolation and Maxwell kernels are
+unchanged. Old saved histories with zero-weight poles remain compatible.
+All eight near-to-far tests passed. At equal angular resolution, the analytic
+reconstruction before/after removal is bit-for-bit identical. The existing
+direct-FDTD benchmark now explicitly uses its validated CFL=.7, independent
+of the editable production CFL=.9; its old failure at .9 was reproduced
+before applying that test-only correction. A temporary geometry preview was
+rendered and checked. No production FDTD run or old-output replacement.
+Concurrent grid/angular parameter edits were preserved and recorded in
+TIMELINE.md. Existing unrelated edits and saved simulation histories remain
+untouched. These changes are local; no commit or publication was requested.
 
 ## Near-to-far-field publication — 2026-11-25
+
+Publication confirmed: commit 0fcf6f1 is on GitHub main.
+The connector independently verified the head and the six-file change list.
+Other local changes remain uncommitted; the confirmation note is local.
 
 Owner: Xiaodi; actor: Codex. This change set adds the direct retarded
 latitude/longitude surface integrator, its exterior plotting function,
@@ -24,6 +666,104 @@ The November 24 analytic convergence and 150^3 validation are recorded in
 TIMELINE.md. All eight numerical tests passed again on the isolated, exact
 publication tree on November 25. Geometry/material preflight also passed
 with the existing repository defaults. This is not a new full-size run.
+
+## Direct time-domain exterior fields — implemented, 2026-11-24
+
+Owner: Xiaodi; actor: Codex; branch main, base 364f842. Added
+src/fdtd/near-to-far-field.py: records native-interpolated, time-aligned E/H
+on the existing source-centered sphere; assigns latitude-patch areas; forms
+equivalent currents/charges; interpolates delayed data and time derivatives;
+and directly sums the full finite-distance Maxwell kernels. No FFT, modal
+expansion, unknown-current solve or feedback to FDTD. Exterior material
+constants are checked on native grids with a homogeneous interpolation
+collar; future unrecorded data are rejected. Codex did not edit the source
+settings, solver or extraction. Plots remain in plot_fields.py.
+
+Eight tests passed, covering analytic causal-dipole angular/time refinement,
+nonunit backgrounds, area weights, causality, material containment and an
+actual direct-FDTD probe comparison. At fixed dt=.005, the largest relative
+E/H error among two analytic point/time cases decreased from .0182369 to
+.00443707 to .00112565 for 8x16, 16x32 and 32x64 quadrature. The actual
+FDTD probe's relative time-L2 E/H errors decreased from (.03357,.04531) to
+(.01080,.00986) when refining 24^3 to 48^3. These are specific validation
+cases, not error bounds for all configurations.
+
+Ran the saved 150^3, T_END=1.5 configuration: 279 updates, dt=1.5/279,
+sphere R=.325, 514 samples, and 280 E/H snapshots. Reconstructed (2,0,0)
+over observer times [1.675,3.175]. Saved surface_history.npz,
+exterior_fields.npz, near_to_far_field.png and sphere_samples.png under
+src/outputs/near_to_far_field/. Both PNGs visually checked; reloading the
+history reproduces stored exterior arrays exactly. Observed solve+record
+time 147.580 s; integral .062 s (one run, not a general benchmark).
+README documents configuration, formulas and reuse. No commit or push.
+
+Final observation at 17:32:45-05:00: external saved edits changed NX/NY/NZ
+from 150 to 180 and err_analysis safety from 15*dt to 20*dt during this task.
+Authorship is unknown; both changes are preserved. The generated artifacts
+and reported production run are explicitly the completed 150^3 case.
+The next script run reads the saved 180^3 setting; that case was not run here.
+
+Limits: homogeneous lossless exterior and accurate outgoing surface data
+are required. Sampling cannot detect unresolved material features; nearby
+observers need angular refinement. A longer requested waveform needs a
+longer FDTD recording. This baseline is ready for further sphere/time
+resolution comparisons; no new-method or production accuracy claim.
+
+## Current spectrum — 2026-11-24
+
+Owner: Xiaodi; actor: Codex; branch main, base 364f842. Added
+src/fdtd/freq.py and save_current_spectrum in plot_fields.py. Samples the
+saved custom_current at CUSTOM_CENTER without a solver run; returns signed
+Jx/Jy/Jz and complex dt-scaled rFFTs. Editable DT is independent of CFL;
+END_TIME=None uses fdtd_3d.T_END, and F_MAX controls only the displayed range.
+The black-background src/outputs/current_spectrum.png shows all three time
+traces and spectra in cycles per solver time unit. Eightfold zero padding
+refines the frequency grid, not the record's resolution.
+
+Known sine/cosine/DC coefficients, direct DFT, Parseval, zero current and
+invalid sampling checks passed. For the configured pulse, dt=.001 and
+T=1.5 gave 1500 samples; the displayed FFT-grid peak is near f=1.08333.
+Compared with its analytic finite-pulse transform over 0<=f<=10, maximum
+absolute error was 5.98e-13 or smaller. PNG generated and visually checked.
+Existing solver/source/analysis/extraction files are unchanged. No commit
+or push; src/README.md documents the new entry point.
+
+## English theory guide — 2026-11-22
+
+Owner: Xiaodi; actor: Codex; branch main, base 364f842. Completed local
+docs/THEORY_GUIDE.md and its nine-page PDF, docs/THEORY_GUIDE.pdf. Covers
+continuous Maxwell/equivalence equations, exact retarded field kernels,
+native Yee extraction, sphere quadrature, time histories, running DFT/FFT
+costs, validation and the Schneider reading map. Distinguishes current
+snapshot extraction from planned exterior reconstruction.
+Checked local links, area weights, arithmetic and unchanged Python hashes;
+verified the explicit kernels using analytic causal-dipole traces at two
+exterior points. Rendered and inspected all PDF pages. No FDTD rerun or
+reconstruction implementation. Both guide files are local under the current
+Git ignore allowlist; publication rules were not changed. No commit/push.
+Next proposed implementation, pending a user request: weighted surface
+histories and a small analytic exterior-reconstruction test.
+
+## Nonuniform-material error analysis — 2026-11-22
+
+err_analysis.py now permits nonuniform positive stationary isotropic epsilon
+and mu inside the physical box. It validates a homogeneous exterior on both
+grids, uses the maximum of native-material speed bounds for shared CFL/time
+planning, and checks matching material samples in the overlap. Optional
+WAVE_SPEED_BOUND supplies a known global upper bound for unresolved extrema.
+The existing 50*dt reserve and native-grid error formulas remain unchanged.
+Uniform regression, slow/fast heterogeneous sphere pairs, six unit tests,
+and small main-to-PNG/CSV integration passed. No full configured run or
+claim of zero discrete boundary contamination. Supersedes older uniform-only
+analysis notes below.
+
+## Interactive |E| box viewer — 2026-11-21
+
+Added a standalone fdtd_3d_magnitude.py entry point and Plotly volume export
+in plot_fields.py. Reads shared settings, retains current material, only
+exports offline interactive HTML. Actual80^3/297step run and browser rotation,
+time-selection/rendering checks passed. Display samples max32points/axis;
+solver unchanged. No bunny and no ordinary PNG/GIF export in this entry point.
 
 ## Bunny field overlays — 2026-11-20
 

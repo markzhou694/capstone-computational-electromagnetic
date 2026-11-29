@@ -33,7 +33,6 @@ def pml_length_to_cells(pml_length, bounds, cells):
     d = [(b[1] - b[0]) / n for b, n in zip(bounds, cells)] #  cell sizes in x,y,z
     min_d = min(d)
     pml_cells = int(np.ceil(pml_length / min_d)) # determine the number of cells needed for the PML length, use ceil to round up to the nearest whole cell
-    print("actual PML length:", pml_cells * min_d, "normalized units; cell size:", min_d)
     if pml_cells * 2 >= min(cells):
         raise ValueError("PML length too large for the grid; reduce it.")
     return pml_cells
@@ -46,9 +45,13 @@ def pml_length_to_cells(pml_length, bounds, cells):
 X_RANGE = (-1.0, 1.0)
 Y_RANGE = (-1.0, 1.0)
 Z_RANGE = (-1.0, 1.0)
-NX, NY, NZ = 120,120,120
-T_END = 1.5
-CFL = 0.7                   # Stability fraction: 0 < CFL <= 1.
+AUTO_GRID = True         # main() selects cells from the spectral/phase criterion.
+NX, NY, NZ = 50, 50, 50  # Initial sampling/minimum cells; actual cells if AUTO_GRID=False.
+# Automatic sizing uses freq.py: ENERGY_FRACTION, PHASE_TOL_DEG,
+# PROPAGATION_DISTANCE and FFT sampling settings. Supports a cubic box.
+# It updates NX,NY,NZ and PML_CELLS in memory, without rewriting this file.
+T_END =2
+CFL = 0.95              # Stability fraction: 0 < CFL <= 1.
 
 REFERENCE_HALF_WIDTH = 1.5 # the reference run uses a larger box to avoid reflections from the PEC walls. BIGGER BOX
 
@@ -62,7 +65,7 @@ USE_PML =True             # False reproduces the original PEC-only solver.
 PML_length = 0.4             # Physical length of the PML layer.
 PML_CELLS = pml_length_to_cells(PML_length, (X_RANGE, Y_RANGE, Z_RANGE), (NX, NY, NZ))
 PML_ORDER = 3               # m in sigma(l) = sigma_max * (l/L)**m.
-PML_TARGET_REFLECTION = 1e-10 # Theoretical normal-incidence amplitude ratio.
+PML_TARGET_REFLECTION = 1e-12 # Theoretical normal-incidence amplitude ratio.
 PML_SIGMA_MAX = None        # Optional normalized scalar or (x,y,z) override.
 # None uses sigma_max = -(m+1)*ln(R0)/(2*eta*L), eta=sqrt(mu/epsilon).
 # Keep the custom source outside the absorbing layers. PML does not remove static charge fields.
@@ -77,19 +80,22 @@ CUSTOM_AMPLITUDE = 1.0        # Normalized current-density coefficient.
 CUSTOM_CENTER = (0.0, 0.0, 0.0)
 CUSTOM_RADIUS = 0.05          # Compact spatial support radius.
 CUSTOM_DURATION = 1.0        # Current is zero outside [0, duration].
-CUSTOM_DIRECTION = (1, 0, 1)  # Normalized in custom_current.
+CUSTOM_DIRECTION = (1, -1, 1)  # Normalized in custom_current.
 CUSTOM_FREQUENCY = 0.5       # Cycles per normalized time unit.
 
 # ===== 2. Material functions =====
 SPHERE_CENTER = (0.0, 0.0, 0.0)
-SPHERE_RADIUS = 0.15
-SPHERE_EPSILON = 6
+SPHERE_RADIUS = 0.3
+SPHERE_EPSILON = 1.5
 DEFAULT_EPSILON = 1.0
 
 
-def epsilon(x, y, z , default = False):
+def epsilon(x, y, z, default=False):
     """Positive, real permittivity; x,y,z are broadcastable coordinates.
 
+    default=False activates SPHERE_EPSILON inside the sphere; True returns
+    uniform DEFAULT_EPSILON everywhere. Both grid sizing and solve call this
+    function with only x,y,z, so this default selects the actual medium.
     Evaluated once at Ex/Ey/Ez locations. Keep the PML and its interface
     in one homogeneous background. Example dielectric sphere:
         return np.where(x*x + y*y + z*z < 0.1**2, 4.0, 1.0)
@@ -112,6 +118,23 @@ def mu(x, y, z):
 
 
 # ===== 3. Custom current =====
+def current_waveform(t):
+    """Temporal factor g(t), with scalar t in solver time units.
+
+    g(t) = sin(pi*t/T) * sin(2*pi*t/T) * cos(2*pi*f*t) for 0 < t < T,
+    and zero otherwise. T=CUSTOM_DURATION; f=CUSTOM_FREQUENCY.
+    The envelope and finite duration also contribute to its bandwidth.
+    """
+    duration = CUSTOM_DURATION
+    if duration <= 0:
+        raise ValueError("DIY duration must be positive.")
+    if not 0 < t < duration:
+        return 0.0
+    envelope = np.sin(np.pi * t / duration) * np.sin(2 * np.pi * t / duration)
+    carrier = np.cos(2 * np.pi * CUSTOM_FREQUENCY * t)
+    return envelope * carrier
+
+
 def custom_current(x, y, z, t):
     """Build a localized current from a shape, waveform, and direction.
 
@@ -122,9 +145,10 @@ def custom_current(x, y, z, t):
 
     Mathematical expression (r = distance from center):
         S(r) = max(1 - r^2 / R^2, 0)^2
-        A(t) = sin(pi*t/T) * sin(2*pi*t/T) * sin(2*pi*f*t)  for 0 < t < T; otherwise 0
+        g(t) = current_waveform(t)
         d_hat = direction / sqrt(d_x^2 + d_y^2 + d_z^2)
-        J(x,y,z,t) = J0 * S(r) * A(t) * d_hat
+        F(x,y,z) = J0 * S(r) * d_hat
+        J(x,y,z,t) = F(x,y,z) * g(t)
     Direction is automatically normalized; e.g. (1,1,0) gives (1,1,0)/sqrt(2).
     Its three components must be finite and the vector must be nonzero.
     The current-density magnitude is at most abs(J0).
@@ -161,13 +185,8 @@ def custom_current(x, y, z, t):
     # spatial = np.where(r_squared <= radius**2, 1.0, 0.0)
 
 
-    # 3. Time waveform: sin(pi*t/T) * sin(2*pi*t/T) * sin(2*pi*f*t).
-    if 0 < t < duration:
-        window = np.sin(np.pi * t / duration)*np.sin(2*np.pi * t / duration) # smooth turn-on and turn-off
-        phase = 2 * np.pi * CUSTOM_FREQUENCY * t
-        waveform = window * np.sin(phase)
-    else:
-        waveform = 0.0
+    # 3. Time dependence is shared by all spatial points and components.
+    waveform = current_waveform(t)
 
     # 4. Assemble the three components. You can replace these independently.
     value = amplitude * spatial * waveform
@@ -178,6 +197,98 @@ def custom_current(x, y, z, t):
 
 
 # ===== 4. Shared setup, run, and export =====
+def configure_grid(settings=None, *, waveform_function=None, pulse_duration=None,
+                   phase_tol_deg=None, propagation_distance=None, pml_length=None,
+                   apply=True):
+    """Select and apply a cubic grid before solving; return sizing diagnostics.
+
+    Uses the separable source J(x,t)=F(x)*g(t), positive isotropic epsilon/mu,
+    and normalized solver units. Reads accuracy/FFT settings from freq.py.
+    No solve or plot is performed. NX/NY/NZ provide the initial material
+    sampling grid and minimum cell counts. main() calls this if AUTO_GRID;
+    other callers may call it explicitly before get_simulation_settings().
+
+    For an independent benchmark, pass solve settings (bounds, cells, epsilon,
+    mu, cfl, end_time, pml_cells), its waveform and pulse duration, and apply=False.
+    pml_cells>0 enables PML; pml_length is the requested physical thickness.
+    Optional phase_tol_deg/distance override freq.py. apply=False returns the
+    same plan without changing this module's NX/NY/NZ/PML_CELLS.
+
+    With lambda=c_min/f_max, S=CFL*c_min/(sqrt(3)*c_max), L=distance:
+      |delta_phi| ~= (pi**3/3)*(1-S**2)*(L/lambda)*(h/lambda)**2
+      h_limit = lambda*sqrt(3*radians(phase_tol_deg)*lambda/(pi**3*(1-S**2)*L))
+      N = max(initial counts, ceil(box_side/h_limit)); actual h = box_side/N.
+
+    This controls leading-order propagation dispersion only, not total error,
+    source/interface resolution or PML reflections. Subgrid material features
+    can still be missed. Keep those features resolved on the initial grid.
+    """
+    import freq
+    global NX, NY, NZ, PML_CELLS
+
+    settings = get_simulation_settings() if settings is None else settings
+    waveform_function = current_waveform if waveform_function is None else waveform_function
+    pulse_duration = CUSTOM_DURATION if pulse_duration is None else pulse_duration
+    phase_tol_deg = freq.PHASE_TOL_DEG if phase_tol_deg is None else phase_tol_deg
+    distance = freq.PROPAGATION_DISTANCE if propagation_distance is None else propagation_distance
+    pml_length = PML_length if pml_length is None else pml_length
+    bounds = settings["bounds"]
+    lengths = np.array([high - low for low, high in bounds])
+    if (not np.isfinite(lengths).all() or np.any(lengths <= 0)
+            or not np.allclose(lengths, lengths[0], rtol=1e-12, atol=0)):
+        raise ValueError("AUTO_GRID uses a cubic box; use AUTO_GRID=False for unequal side lengths.")
+
+    # 1. Integrate |g_hat(f)|^2 to find the retained-energy cutoff f_max.
+    # Cover the full pulse, even when the requested FDTD run is shorter.
+    record_end = max(settings["end_time"], pulse_duration) if freq.END_TIME is None else freq.END_TIME
+    if record_end < pulse_duration:
+        raise ValueError("freq.END_TIME must cover CUSTOM_DURATION for automatic grid sizing.")
+    _, _, frequency, spectrum = freq.current_spectrum(
+        freq.DT, record_end, waveform_function=waveform_function,
+    )
+    cutoff, _ = freq.energy_cutoff(frequency, spectrum, freq.ENERGY_FRACTION)
+    if cutoff is None or cutoff <= 0:
+        raise ValueError("No positive spectral cutoff; use a nonzero waveform or AUTO_GRID=False.")
+
+    # 2. Sample materials, estimate h, and round N UP so actual h <= estimated h.
+    # c_min sets lambda_min=c_min/f_max; c_max sets dt~CFL*h/(sqrt(3)*c_max).
+    # Repeat on the proposed grid because it may reveal additional extrema.
+    cells = tuple(settings["cells"])
+    c_min, c_max = np.inf, 0.0
+    for iteration in range(8):
+        sampled_min, sampled_max = freq.material_speed_bounds(
+            settings["epsilon"], settings["mu"], bounds, cells)
+        c_min = min(c_min, sampled_min)
+        c_max = max(c_max, sampled_max)
+        h_limit = freq.estimate_grid_spacing(
+            cutoff, phase_tol_deg, distance, c_min, c_max, settings["cfl"],
+        )
+        count = max(max(cells), int(np.ceil(lengths[0] / h_limit)))
+        next_cells = (count, count, count)
+        if next_cells == cells:
+            break
+        cells = next_cells
+    else:
+        raise ValueError("Material/grid estimate did not settle after 8 passes; check material resolution.")
+
+    # 3. Recompute absorbing-layer cell count from the requested physical length.
+    # Commit the new settings only after all calculations/validation succeed.
+    pml_cells = pml_length_to_cells(pml_length, bounds, cells) if settings["pml_cells"] else 0
+    if apply:
+        NX, NY, NZ = cells
+        PML_CELLS = pml_cells
+    spacing = lengths[0] / cells[0]
+    print(f"Auto grid: retained energy={100*freq.ENERGY_FRACTION:g}%, f_max={cutoff:.6g}")
+    print(f"Speed bounds: [{c_min:.6g}, {c_max:.6g}]; lambda_min={c_min/cutoff:.6g}")
+    print(f"Phase tolerance={phase_tol_deg:g} deg over L={distance:g}")
+    print(f"h_limit={h_limit:.8g}; actual h={spacing:.8g}; cells={cells}")
+    if pml_cells:
+        print(f"PML: {pml_cells} cells, actual thickness={pml_cells*spacing:.8g}")
+    return dict(cutoff=cutoff, c_min=c_min, c_max=c_max, h_limit=h_limit,
+                spacing=spacing, cells=cells, pml_cells=pml_cells,
+                phase_tol_deg=phase_tol_deg, propagation_distance=distance)
+
+
 def get_simulation_settings():
     """Return current solve keyword arguments for both run and analysis.
 
@@ -223,6 +334,8 @@ def main(output_dir=None):
     paths["E"] and paths["H"] each contain "png" and "gif" paths.
     Both fields use the same sampled times, already aligned by the solver.
     """
+    if AUTO_GRID:
+        configure_grid()
     frames = {"E": [], "H": []}
 
     def record_frame(time, electric, centers, magnetic):

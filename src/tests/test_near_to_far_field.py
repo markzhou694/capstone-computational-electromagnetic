@@ -64,11 +64,13 @@ def dipole_errors(surface):
 
 
 class DirectRetardedIntegral(unittest.TestCase):
-    def test_patch_areas_and_poles(self):
+    def test_patch_areas(self):
         surface = ntf.sphere_quadrature([[-1., 1.]]*3, .5, 16, 32)
-        self.assertEqual(len(surface["weights"]), 514)
+        self.assertEqual(surface["points"].shape, (512, 3))
+        self.assertEqual(len(surface["weights"]), 512)
         self.assertAlmostEqual(sum(surface["weights"]), 4*np.pi*.5**2, places=13)
-        np.testing.assert_array_equal(surface["weights"][-2:], 0.)
+        self.assertTrue(np.all(surface["weights"] > 0))
+        self.assertTrue(np.all(np.abs(surface["normals"][:, 2]) < 1))
         np.testing.assert_allclose(surface["weights"] @ surface["normals"], 0., atol=1e-14)
 
     def test_analytic_dipole_angular_convergence(self):
@@ -126,7 +128,7 @@ class DirectRetardedIntegral(unittest.TestCase):
         with patch.object(ntf.fdtd_3d, "CUSTOM_RADIUS", .12), contextlib.redirect_stdout(io.StringIO()):
             surface = ntf.record_surface(settings, radius=.45, n_theta=12, n_phi=24)
         self.assertEqual(len(surface["times"]), round(1.4/surface["dt"])+1)
-        self.assertEqual(surface["electric"].shape, (len(surface["times"]), 290, 3))
+        self.assertEqual(surface["electric"].shape, (len(surface["times"]), 288, 3))
         np.testing.assert_array_equal(surface["electric"][0], 0.)
         np.testing.assert_array_equal(surface["magnetic"][0], 0.)
         fields = ntf.reconstruct_fields(surface, [2., .1, .2])
@@ -144,8 +146,9 @@ class DirectRetardedIntegral(unittest.TestCase):
         errors = []
         for count in (24, 48):
             settings = ntf.fdtd_3d.get_simulation_settings()
+            # Keep the validated benchmark CFL independent of editable run settings.
             settings.update(bounds=[(-1., 1.)]*3, cells=(count,)*3, end_time=1.4,
-                            pml_cells=count//8, epsilon=1., mu=1., frame_every=1)
+                            cfl=.7, pml_cells=count//8, epsilon=1., mu=1., frame_every=1)
             nodes = [np.linspace(-1, 1, count+1)]*3
             centers = [(q[:-1]+q[1:])/2 for q in nodes]
             x, y, z = nodes
@@ -161,15 +164,52 @@ class DirectRetardedIntegral(unittest.TestCase):
                     saved.append(samples)
 
             with patch.object(ntf.fdtd_3d, "CUSTOM_RADIUS", .12), contextlib.redirect_stdout(io.StringIO()):
-                surface = ntf.record_surface(settings, radius=.45, n_theta=24, n_phi=48)
+                with patch.object(ntf.yee_solver, "solve", wraps=ntf.yee_solver.solve) as solve:
+                    surface = ntf.record_surface(settings, radius=.45, n_theta=24, n_phi=48,
+                                                 validation_point=point)
+                    self.assertEqual(solve.call_count, 1)
+                # Independent probe-only run verifies the new in-run recording.
                 ntf.yee_solver.solve(**settings, on_frame=probe)
-            computed = ntf.reconstruct_fields(surface, point, times)
-            errors.append([np.linalg.norm(computed[key]-reference)/np.linalg.norm(reference)
-                           for key, reference in (("electric", np.array(E)), ("magnetic", np.array(H)))])
+            np.testing.assert_array_equal(surface["times"], times)
+            np.testing.assert_array_equal(surface["probe_electric"], E)
+            np.testing.assert_array_equal(surface["probe_magnetic"], H)
+            computed = ntf.validate_reconstruction(surface)
+            np.testing.assert_array_equal(computed["times"], times)
+            errors.append([computed["relative_time_l2_E"], computed["relative_time_l2_H"]])
         errors = np.array(errors)
         print("Direct-FDTD comparison, relative time-L2 E,H errors (24/48 cells):\n", errors)
         self.assertTrue(np.all(errors[-1] < .4*errors[0]))
         self.assertLess(errors[-1].max(), .02)
+
+    def test_validation_rejects_sphere_and_pml_points_before_solving(self):
+        settings = ntf.fdtd_3d.get_simulation_settings()
+        settings.update(bounds=[(-1., 1.)]*3, cells=(24,)*3, pml_cells=3, epsilon=1., mu=1.)
+        with patch.object(ntf, "timed_solve") as solve:
+            for point in ([.2, 0., 0.], [.45, 0., 0.], [.72, 0., 0.], [1.2, 0., 0.], [np.nan, 0., 0.]):
+                with self.subTest(point=point), self.assertRaises(ValueError):
+                    ntf.record_surface(settings, radius=.45, validation_point=point)
+            solve.assert_not_called()
+
+    def test_validation_norms_and_zero_reference(self):
+        surface = analytic_surface(8, dt=.02)
+        point = np.array([1.2, .2, .3])
+        E, H = dipole_fields([point], surface["times"])
+        surface.update(validation_point=point, probe_electric=E[:, 0], probe_magnetic=H[:, 0])
+        comparison = ntf.validate_reconstruction(surface)
+        for key, label in (("electric", "E"), ("magnetic", "H")):
+            difference = comparison[key] - surface["probe_" + key]
+            squared_error = np.sum(difference**2, axis=1)
+            np.testing.assert_allclose(comparison["absolute_" + label]**2, squared_error)
+            np.testing.assert_allclose(comparison["peak_normalized_" + label],
+                                       np.sqrt(squared_error) / np.linalg.norm(surface["probe_" + key], axis=1).max())
+            self.assertLess(comparison["relative_time_l2_" + label], .03)
+            # A nonzero reconstruction with zero reference must not report zero error.
+            surface["probe_" + key] = np.zeros_like(surface["probe_" + key])
+        comparison = ntf.validate_reconstruction(surface)
+        for label in ("E", "H"):
+            self.assertTrue(np.isnan(comparison["peak_normalized_" + label]).all())
+            self.assertTrue(np.isnan(comparison["relative_time_l2_" + label]))
+            self.assertGreater(comparison["absolute_" + label].max(), 0.)
 
 
 if __name__ == "__main__":
