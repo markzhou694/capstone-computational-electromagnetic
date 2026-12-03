@@ -1,0 +1,67 @@
+{
+  "created": "2026-11-28T17:01:55-05:00",
+  "sources": [
+    {
+      "path": "src/outputs/sphere_verification/sphere_convergence.csv",
+      "snapshot": "data/sphere_convergence.csv",
+      "sha256": "612bb60cf87cb9767f5d8bd305835220d0ef9589e2608c7577c52e97a9c696af"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N48.npz",
+      "snapshot": "data/sphere_N48.npz",
+      "sha256": "546f9d39129204811df86ac278edf75a5cfc0162b8b2f47e87e8a391e567bc21"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N54.npz",
+      "snapshot": "data/sphere_N54.npz",
+      "sha256": "5831ae17d1ac87e62bf97bcd514eb30f53094ba2fef4108762c4024c144d233f"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N60.npz",
+      "snapshot": "data/sphere_N60.npz",
+      "sha256": "edbce7570c0d9b64555e5dc4eb9efa00d8ed3d053d5a1c06807277aeb2034f33"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N66.npz",
+      "snapshot": "data/sphere_N66.npz",
+      "sha256": "b92dfccc248c4ffd34f318d362eb01370fb34f425e8e58ac81e2ee085a49f658"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N72.npz",
+      "snapshot": "data/sphere_N72.npz",
+      "sha256": "166369dbbeab10715f5d05c1b3836236ecd4a274bd3cff4b5dcf114b2be6d532"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N78.npz",
+      "snapshot": "data/sphere_N78.npz",
+      "sha256": "e2837cf4d2edc55ff16806f48dcef877a868aadd4e171b79d3ac683607207425"
+    },
+    {
+      "path": "src/outputs/sphere_verification/sphere_N84.npz",
+      "snapshot": "data/sphere_N84.npz",
+      "sha256": "a4c1b06b0e429cd9909a1547ccaf0aff0a1fcdafa28374b0f8bd632b56684a85"
+    },
+    {
+      "path": "src/outputs/analytic_dipole/analytic_dipole_validation.npz",
+      "snapshot": "data/analytic_dipole_validation.npz",
+      "sha256": "7f7c9e8d16307184a96f51fee28d25335a4d61be0926eb8cc9077b57f1a47136"
+    },
+    {
+      "path": "src/outputs/fdtd_dipole/fdtd_dipole_validation.npz",
+      "snapshot": "data/fdtd_dipole_validation.npz",
+      "sha256": "bf5d30deae7852a9392e7054432b36b55ce6f584cc530b3a8444ddd8f97294b9"
+    },
+    {
+      "path": "src/outputs/spherical_dipole/spherical_dipole_validation.npz",
+      "snapshot": "data/spherical_dipole_validation.npz",
+      "sha256": "72f1a522be929e8726ad733e406e007ec035dd749b02cbcc28508b17d3b82db8"
+    }
+  ],
+  "fitted_orders": {
+    "E": 1.9802491503918787,
+    "H": 1.9525883988275492,
+    "Et": 1.972600779962574,
+    "Ht": 1.9486150108312348
+  },
+  "note": "Saved experiments, not new simulations. Each experiment has its own parameters."
+}

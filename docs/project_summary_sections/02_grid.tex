@@ -1,0 +1,178 @@
+\section{A priori grid selection}
+\label{sec:grid}
+
+Before implement the simulations with FDTD, we define an appropriate
+spatial resolution and time step using the prescribed source spectrum
+and material parameters. And we choose grid based on
+the numerical dispersion relation of the Yee scheme and the
+tolerance for accumulated phase error.
+
+\subsection{Source spectrum and effective bandwidth}
+
+For the separable source current $\J(\x,t)=\mathbf f(\x)g(t)$,
+the temporal Fourier transform gives
+\begin{equation}
+    \widehat{\J}(\x,f)=\mathbf f(\x)\widehat g(f)
+    \qquad
+    \widehat g(f)=\int_{\mathbb R}g(t)e^{-2\pi i f t}\dd t
+\end{equation}
+Since Maxwell's equations are linear and the material parameters
+are time-independent, different temporal frequencies can be analyzed
+independently. With zero initial fields, the frequencies excited in the electromagnetic fields is determined by the  temporal spectrum of the
+source
+
+For a nonzero, real-valued temporal profile $g\in L^2(\mathbb R)$,
+we define the effective maximum frequency $f_{\max}$ as the smallest
+frequency which satisfies
+\begin{equation}
+    \frac{\int_0^{f_{\max}}|\widehat g(f)|^2\dd f}
+         {\int_0^\infty|\widehat g(f)|^2\dd f}
+    \geq\eta
+    \qquad 0<\eta<1 \label{eq:spectral-cutoff}
+\end{equation}
+
+Here $\eta$ is the target fraction of source spectral energy to retain.
+We compute $\widehat g$ by FFT with sampling interval $\delta t$ and
+evaluate the spectral integrals using the trapezoidal rule.$\eqref{fig:source-spectrum}$ We replace
+$\infty$ with the Nyquist frequency $1/(2\delta t)$, assuming negligible
+spectral energy above it. For real-valued $g$ supported on $[0,T_s]$, Parseval's identity also gives the denominator in the time domain,
+$
+\int_0^\infty |\widehat g(f)|^2\,\dd f
+=\frac12\int_0^{T_s}|g(t)|^2\,\dd t.
+$\begin{figure}[H]
+\centering\includegraphics[width=1.005\linewidth]{project_summary_sections/current_spectrum.pdf}
+\caption{$g(t)$, $|\widehat g(f)|$, and retained energy percentage. It illustrates the procedure for determining the effective
+maximum frequency
+    as the blue dashed line marks the $99\%$ cutoff at $f_{\max}\approx 2.531$.}
+    \label{fig:source-spectrum}
+\end{figure}
+
+\subsection{Numerical dispersion in a homogeneous medium}
+
+Consider a homogeneous, isotropic medium with wave speed
+$c=1/\sqrt{\mu\eps}$. For a cubic Yee grid, classical von Neumann analysis gives
+the numerical dispersion relation
+\begin{equation}
+    \sin^2\left(\frac{\omega\Delta t}{2}\right)
+    =S^2\sum_{j=1}^{3}\sin^2\left(\frac{\tilde{k}_jh}{2}\right)
+    \qquad S=\frac{c\Delta t}{h}
+    \label{eq:yee-dispersion}
+\end{equation}
+where $S$ is the Courant number and
+$\tilde{\mathbf k}=(\tilde{k}_1,\tilde{k}_2,\tilde{k}_3)$
+is the numerical wave vector~\cite{schneider7}.
+
+Let $k=\omega/c$ be the exact wavenumber and write
+$\tilde{\mathbf k}=\tilde{k}\mathbf n$, where $|\mathbf n|=1$.
+For a well-resolved wave, the taylor expansion of
+$\sin^2 z=z^2-z^4/3+\mathcal O(z^6)$ in
+\eqref{eq:yee-dispersion} yields
+\begin{equation}
+    k^2-\frac{S^2k^4h^2}{12}
+    =
+    \tilde{k}^2
+    -\frac{\tilde{k}^4h^2}{12}\sum_{j=1}^{3}n_j^4
+    +\mathcal O(k^6h^4)
+    \label{eq:yee-dispersion-taylor}
+\end{equation}
+
+Since $\tilde{k}\sim k$ as $kh\to0$,
+equation \eqref{eq:yee-dispersion-taylor} implies
+$\tilde{k}^2-k^2=\mathcal O(k^4h^2)$ and hence
+\[
+    \tilde{k}-k
+    =\frac{\tilde{k}^2-k^2}{\tilde{k}+k}
+    =\mathcal O(k^3h^2)
+\]
+Substituting $\tilde{k}=k+\mathcal O(k^3h^2)$ into
+equation \eqref{eq:yee-dispersion-taylor} gives that:
+\begin{equation}
+    \tilde{k}-k
+    =\frac{k^3h^2}{24}
+    \left(\sum_{j=1}^{3}n_j^4-S^2\right)
+    +\mathcal O(k^5h^4)
+\end{equation}
+Since $|\mathbf n|=1$ and the three-dimensional CFL stability
+condition requires $S\leq1/\sqrt{3}$, we have that:
+\begin{equation}
+    \frac{1}{3}\leq\sum_{j=1}^{3}n_j^4\leq1
+    \qquad S^2\leq\frac{1}{3}
+\end{equation}
+Consequently, the largest leading-order dispersion error
+occurs along a coordinate axis. Substituting $k=2\pi/\lambda$ gives
+the worst-direction phase-error estimated over a propagation
+distance $L$:
+\begin{equation}
+    |\Delta\phi|
+    =|\tilde{k}-k|L
+    \approx
+    \frac{\pi^3}{3}(1-S^2)
+    \frac{L}{\lambda}
+    \left(\frac{h}{\lambda}\right)^2
+    \label{eq:phase-error}
+\end{equation}
+
+\subsection{Grid and time step selection in piecewise homogeneous media}
+
+In our problem, the permittivity is piecewise constant.
+Although the material interface does not guarantee the global spatial translation invariance, the homogeneous-medium dispersion relation still remains
+ to bulk propagation within each homogeneous region.
+We therefore use a worst-case bulk dispersion estimate to guide
+grid selection.
+
+Given the normalization $\mu=1$, we define that:
+\begin{equation}
+    \begin{aligned}
+        \eps_{\min}&=\min\{1,\eps_m\}
+        &\eps_{\max}&=\max\{1,\eps_m\}\\
+        c_{\min}&=\frac{1}{\sqrt{\eps_{\max}}}
+        &c_{\max}&=\frac{1}{\sqrt{\eps_{\min}}}
+    \end{aligned}
+\end{equation}
+
+Here, $f_{\max}$ is the source-frequency cutoff chose by the
+spectral energy criterion in equation \eqref{eq:spectral-cutoff}.
+The shortest relevant wavelength and the CFL-based time step are
+\begin{equation}
+    \lambda_{\min}=\frac{c_{\min}}{f_{\max}}
+    \qquad
+    \Delta t=\frac{\mathrm{CFL}\,h}{\sqrt{3}c_{\max}}
+    \qquad 0<\mathrm{CFL}<1
+\end{equation}
+
+The corresponding Courant number in the slowest medium is then:
+\begin{equation}
+    S_{\min}=\frac{c_{\min}\Delta t}{h}
+    =\frac{\mathrm{CFL}\,c_{\min}}{\sqrt{3}c_{\max}}
+\end{equation}
+
+Since the leading-order phase-error increases with decreasing
+wavelength and decreasing Courant number, we substitute
+$\lambda_{\min}$ and $S_{\min}$ into equation \eqref{eq:phase-error}.
+For a prescribed phase-error tolerance $\phi_{\rm tol}$ and
+a propagation distance $L$, we require
+\begin{equation}
+    \frac{\pi^3}{3}(1-S_{\min}^2)
+    \frac{L}{\lambda_{\min}}
+    \left(\frac{h}{\lambda_{\min}}\right)^2
+    \leq\phi_{\rm tol}
+\end{equation}
+
+Solving for $h$ gives the grid-spacing criterion:
+\begin{equation}
+    h\leq h_{\max}
+    =\lambda_{\min}
+    \sqrt{
+        \frac{3\phi_{\rm tol}\lambda_{\min}}
+        {\pi^3(1-S_{\min}^2)L}
+    }
+    \label{eq:grid-spacing}
+\end{equation}
+
+For a cubic computational domain of side length $D$, we choose $N=\left\lceil\frac{D}{h_{\max}}\right\rceil$ and $ h=\frac{D}{N}$ ,and verify that whether the temporal Nyquist condition
+$f_{\max}<1/(2\Delta t)$ is satisfied.
+
+In conclusion, those methods above provide a systematic approach to
+grid selection based on the source spectrum, material distribution,
+and desired numerical accuracy. The resulting discretization
+parameters are used to construct the FDTD solver in the following section

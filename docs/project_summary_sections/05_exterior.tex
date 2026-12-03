@@ -1,0 +1,221 @@
+\section{Exterior reconstruction}\label{sec:exterior}
+
+\subsection{Retarded potentials in a homogeneous medium}
+
+In the homogeneous background, $\mu=1$ and $c_b=1/\sqrt{\eps_b}$.
+By \eqref{eq:maxwell-div}, $\divg\mathbf B=0$, so we write
+$\mathbf B=\curl\mathbf A$. Faraday's law \eqref{eq:maxwell-curl} gives
+$\curl(\E+\partial_t\mathbf A)=0$. Scalar gradients satisfy
+$\curl(\nabla\phi)=0$, and on the simply connected domain $\mathbb R^3$,
+every curl-free field is a gradient. Thus
+\begin{equation}
+\E=-\partial_t\mathbf A-\nabla\phi,\qquad
+\Hf=\curl\mathbf A.
+\label{eq:fields-from-potentials}
+\end{equation}
+
+In Amp\`ere's law \eqref{eq:maxwell-curl}, substitute
+\eqref{eq:fields-from-potentials} and $\mathbf D=\eps_b\E$. Using
+$\curl(\curl\mathbf A)=\nabla(\divg\mathbf A)-\Delta\mathbf A$ gives
+\begin{equation}
+\begin{aligned}
+\curl \mathbf H = \curl(\curl\mathbf A)
+&=\J+\eps_b\partial_t\E=\J-\eps_b\partial_t^2\mathbf A-\eps_b\nabla\partial_t\phi,\\
+\eps_b\partial_t^2\mathbf A-\Delta\mathbf A
+&=\J-\nabla\bigl(\divg\mathbf A+\eps_b\partial_t\phi\bigr).
+\end{aligned}
+\end{equation}
+With $\eps_b=c_b^{-2}$, the left side of the second line defines the
+wave operator
+\[
+\mathcal L[u]=c_b^{-2}\partial_t^2u-\Delta u.
+\]
+We apply $\mathcal L$ to $\mathbf A$ and the Lorenz gauge
+$\divg\mathbf A+c_b^{-2}\partial_t\phi=0$ gives $\mathcal L[\mathbf A]=\J$.
+Using the same gauge in Gauss's law gives
+\[
+\divg\E=\frac{\rho}{\eps_b}
+=-\Delta\phi-\partial_t\divg\mathbf A
+=-\Delta\phi+c_b^{-2}\partial_t^2\phi
+=\mathcal L[\phi].
+\]
+
+For the causal outgoing solution of Section~\ref{sec:model}, we use the
+retarded Green function of $\mathcal L$,
+\begin{equation}
+G(r,t)=\frac{\delta(t-r/c_b)}{4\pi r}.
+\label{eq:retarded-green}
+\end{equation}
+With $r=|\x-\y|$, the time convolution with $G$ evaluates each
+source at $t_r=t-r/c_b$, giving
+\begin{align}
+\mathbf A(\x,t)&=\frac{1}{4\pi}\int_{\mathbb R^3}
+          \frac{\J(\y,t_r)}{r}\dd\y,&
+\phi(\x,t)&=\frac{1}{4\pi\eps_b}\int_{\mathbb R^3}
+          \frac{\rho(\y,t_r)}{r}\dd\y.
+\label{eq:retarded-volume-potentials}
+\end{align}
+
+\subsection{Equivalent surface sources}
+
+The sampling sphere $\Gamma$ encloses the source and dielectric region
+and lies in the homogeneous background. In the original problem,
+$\Gamma$ carries no surface currents or charges. Since $\eps_b$ and $\mu$
+are the same on both sides, \eqref{eq:interface-tangential}
+and \eqref{eq:interface-normal} give continuity of both the tangential
+and normal components of $\E$ and $\Hf$ across $\Gamma$.
+
+In the equivalent problem, we keep the original exterior fields and
+set $\E=\Hf=0$ inside $\Gamma$~\cite[Sec.~14.2]{schneider14}.
+With outward unit normal $\n$ and $\mu=1$, the field jumps give
+\begin{equation}
+\begin{aligned}
+\J_s &= \n\times\Hf = \n\times\Hf_t, &
+\M_s &= -\n\times\E = -\n\times\E_t,\\
+\rho_s &= \eps_b(\n\cdot\E), &
+\rho_{m,s} &= \n\cdot\Hf.
+\end{aligned}
+\label{eq:equivalent-surface-sources}
+\end{equation}
+Here $\E$ and $\Hf$ are the original fields sampled on $\Gamma$.
+The equivalent magnetic surface current $\M_s$ accounts for the jump
+in tangential $\E$, and the magnetic surface charge $\rho_{m,s}$
+accounts for the jump in the normal component of $\Hf$.
+The electric potentials follow from \eqref{eq:retarded-volume-potentials}
+by integrating the surface sources over $\Gamma$. The magnetic potentials
+use the same kernel \eqref{eq:retarded-green}.
+\begin{equation}
+\mathbf A(\x,t)=\frac{1}{4\pi}\int_\Gamma
+          \frac{\J_s(\y,t_r)}{r}\dd S_{\y},\qquad
+\mathbf F(\x,t)=\frac{\eps_b}{4\pi}\int_\Gamma
+          \frac{\M_s(\y,t_r)}{r}\dd S_{\y}.
+\end{equation}
+\begin{equation}
+\phi=\frac{1}{4\pi\eps_b}\int_\Gamma\frac{\rho_s(\y,t_r)}{r}\dd S_{\y},
+\qquad
+\phi_m=\frac{1}{4\pi}\int_\Gamma\frac{\rho_{m,s}(\y,t_r)}{r}\dd S_{\y}.
+\end{equation}
+For the electric surface sources $\J_s$ and $\rho_s$,
+\eqref{eq:fields-from-potentials} gives
+\[
+\E_e=-\partial_t\mathbf A-\nabla\phi,\qquad
+\Hf_e=\curl\mathbf A.
+\]
+
+For the magnetic-source contribution from $\M_s$ and $\rho_{m,s}$,
+there is no free electric charge, so Gauss's law gives
+$\divg(\eps_b\E_m)=0$. We write
+$\E_m=-\eps_b^{-1}\curl\mathbf F$. Amp\`ere's law then gives
+$\curl\Hf_m=\eps_b\partial_t\E_m=-\curl(\partial_t\mathbf F)$.
+Thus $\Hf_m+\partial_t\mathbf F$ has zero curl and can be written as
+$-\nabla\phi_m$. The magnetic contribution is
+\[
+\E_m=-\frac{1}{\eps_b}\curl\mathbf F,\qquad
+\Hf_m=-\partial_t\mathbf F-\nabla\phi_m.
+\]As in Section~5.1, we impose the Lorenz gauge
+$\divg\mathbf F+c_b^{-2}\partial_t\phi_m=0$.
+With $\mu=1$, magnetic Gauss's law for is
+$\divg\Hf_m=\rho_{m,s}\delta_\Gamma$, where $\delta_\Gamma$ is the surface
+delta on $\Gamma$. Substituting the magnetic-source fields into
+Faraday's law and this Gauss law gives
+\[
+\mathcal L[\mathbf F]=\eps_b\M_s\,\delta_\Gamma,\qquad
+\mathcal L[\phi_m]=\rho_{m,s}\,\delta_\Gamma,
+\]
+Using the same
+retarded Green function \eqref{eq:retarded-green} gives the surface
+integrals for $\mathbf F$ and $\phi_m$ above.
+
+Adding $\E_e+\E_m$ and $\Hf_e+\Hf_m$ gives the time-domain field
+representation~\cite[Sec.~14.3]{schneider14}
+\begin{equation}
+\begin{aligned}
+\E&=-\partial_t\mathbf A-\nabla\phi-\frac{1}{\eps_b}\curl\mathbf F,\\
+\Hf&=\curl\mathbf A-\partial_t\mathbf F-\nabla\phi_m.
+\end{aligned}
+\label{eq:exterior-fields-from-potentials}
+\end{equation}
+\subsection{Surface quadrature}
+
+Consider spherical coordinates centered at $\mathbf c$,
+\[
+\mathbf S(r,\theta,\varphi)
+=\mathbf c+r(\sin\theta\cos\varphi,\ \sin\theta\sin\varphi,\ \cos\theta).
+\]
+On $\Gamma$, $r=R$ and $\dd S=R^2\sin\theta\dd\theta\dd\varphi$.
+For the angular grid of Section~\ref{sec:surface}, let
+$\Delta\theta=\pi/N_\theta$ and $\Delta\varphi=2\pi/N_\phi$.
+The patch boundaries are $\theta_{i\pm1/2}=\theta_i\pm\Delta\theta/2$
+and $\varphi_{j\pm1/2}=\varphi_j\pm\Delta\varphi/2$. The patch around
+$(\theta_i,\varphi_j)$ has area
+\begin{equation}
+w_{ij}
+=\int_{\varphi_{j-1/2}}^{\varphi_{j+1/2}}
+  \int_{\theta_{i-1/2}}^{\theta_{i+1/2}}
+  R^2\sin\theta\dd\theta\dd\varphi
+=R^2\Delta\varphi
+  \bigl[\cos\theta_{i-1/2}-\cos\theta_{i+1/2}\bigr].
+\end{equation}
+
+We weight each sample point by its patch area. With $q$ indexing the sphere
+samples and $r_q=|\x-\y_q|$, the sum for $\mathbf A$ is
+\begin{equation}
+\mathbf A(\x,t)\approx\frac{1}{4\pi}\sum_q
+ w_q\frac{\J_s(\y_q,t-r_q/c_b)}{r_q}.
+\end{equation}
+We use the same weights for the other potentials and linearly interpolate
+the source histories at the retarded times.
+
+\subsection{Fully discrete reconstruction}\label{sec:discrete-reconstruction}
+
+Let $s_q^n$ denote any source in \eqref{eq:equivalent-surface-sources}
+formed from the fields at $\y_q$ at time $t_n=n\Delta t$. Its time
+derivative is approximated by
+\[
+(D_t s)_q^n=\frac{1}{2\Delta t}
+\begin{cases}
+-3s_q^0+4s_q^1-s_q^2, & n=0,\\
+s_q^{n+1}-s_q^{n-1}, & 0<n<N_t,\\
+3s_q^{N_t}-4s_q^{N_t-1}+s_q^{N_t-2}, & n=N_t.
+\end{cases}
+\]
+
+For $\tau_q=t-r_q/c_b\in[t_{k_q},t_{k_q+1}]$, we use
+\[
+s_q(\tau_q)=(1-\alpha_q)s_q^{k_q}+\alpha_qs_q^{k_q+1},
+\qquad \alpha_q=\frac{\tau_q-t_{k_q}}{\Delta t}.
+\]
+We interpolate $(D_t s)_q(\tau_q)$ by the same rule. For $\tau_q<0$, we set
+both $s_q$ and $(D_t s)_q$ to zero. Since $r_q\ge|\x-\mathbf c|-R$,
+the restriction $t\le t_{N_t}+(|\x-\mathbf c|-R)/c_b$ ensures that
+$\tau_q\le t_{N_t}$. Thus every nonnegative retarded time lies within
+the recorded interval $[0,t_{N_t}]$.
+
+With $r_q = |\x - \y_q|$, the chain rule gives
+$\nabla_{\x}r_q= \frac{\x - \y_q}{r_q}= \uvec_q$, $\nabla_{\x} 1/r_q =  -\uvec_q/r_q^2$, $\nabla_{\x}\tau_q=-\uvec_q/c_b$, and
+$\partial_t\tau_q=1$. Differentiating under the integral in
+\eqref{eq:exterior-fields-from-potentials} and applying the surface weights gives
+\begin{align}
+\E_{\rm rec}(\x,t)
+&=\frac{1}{4\pi}\sum_q w_q
+\left[
+\begin{aligned}
+ -\frac{(D_t\J_s)_q}{r_q}
+ +\frac{\uvec_q}{\eps_b}\left(
+   \frac{\rho_{s,q}}{r_q^2}+\frac{(D_t\rho_s)_q}{c_b r_q}\right)
+ +\uvec_q\times\left(
+   \frac{\M_{s,q}}{r_q^2}+\frac{(D_t\M_s)_q}{c_b r_q}\right)
+\end{aligned}
+\right],\label{eq:discrete-exterior-E}\\
+\Hf_{\rm rec}(\x,t)
+&=\frac{1}{4\pi}\sum_q w_q
+\left[
+\begin{aligned}
+ -\uvec_q\times\left(
+   \frac{\J_{s,q}}{r_q^2}+\frac{(D_t\J_s)_q}{c_b r_q}\right)
+ -\eps_b\frac{(D_t\M_s)_q}{r_q}
+ +\uvec_q\left(
+   \frac{\rho_{m,s,q}}{r_q^2}+\frac{(D_t\rho_{m,s})_q}{c_b r_q}\right)
+\end{aligned}
+\right].\label{eq:discrete-exterior-H}
+\end{align}

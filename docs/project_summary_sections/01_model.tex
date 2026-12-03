@@ -1,0 +1,92 @@
+\section{Mathematical formulation}\label{sec:model}
+\subsection{Introduction and Problem Formulation}
+We consider electromagnetic wave propagation in the
+$\mathbb R^3$ space for the Maxwell's equations. We use normalized units,
+which vacuum has permittivity $\eps=1$ and permeability $\mu=1$.
+
+A bounded region $\Omega_m\subset\mathbb R^3$ contains a homogeneous
+dielectric material with a real, positive, constant permittivity $\eps_m$.
+The permittivity is distributed as following:
+\begin{equation}
+\eps(\x)=
+\begin{cases}
+\eps_m, & \x\in\Omega_m,\\
+1, & \x\notin\Omega_m,
+\end{cases}
+\qquad \eps_m>0.
+\end{equation}
+
+We assume that the permittivity is constant within each region and may
+jump across $\partial\Omega_m$. The medium is nonmagnetic, with $\mu=1$
+throughout $\mathbb R^3$. We model it as linear, isotropic,
+time-independent, nondispersive, and lossless, a common idealization
+when dispersion and absorption are weak over the frequency band of interest.
+
+In our project, the full Maxwell system is constructed by:
+\begin{align}
+\curl\E&=-\partial_t\mathbf B&
+\curl\Hf&=\J+\partial_t\mathbf D\label{eq:maxwell-curl}\\
+\divg\mathbf D&=\rho&
+\divg\mathbf B&=0\label{eq:maxwell-div}
+\end{align}
+The fields are related by
+\begin{equation}
+\mathbf D(\x,t)=\eps(\x)\E(\x,t),\qquad
+\mathbf B(\x,t)=\mu(\x)\Hf(\x,t)=\Hf(\x,t).
+\end{equation}
+
+Here $\E$ and $\Hf$ are the electric and magnetic fields, $\mathbf D$ and
+$\mathbf B$ are the electric displacement and magnetic flux density,
+and $\J$ and $\rho$ are the free current and charge densities.
+
+In particular, the electric Gauss law is $\divg(\eps\E)=\rho$.
+Within each homogeneous region, this reduces to $\eps\divg \E=\rho$. However, since the permittivity may be discontinuous across the
+material interface, it cannot be taken outside the divergence globally.
+
+The fields are initially zero, which $\E(\x,0)=0\quad \Hf(\x,0)=0$, and are driven by the volume current $\J(\x,t)$, which may be
+located near or inside the dielectric region. To implement the FDTD solver, we assume that the source
+is separable in space and time:
+\begin{equation}
+\J(\x,t)=\mathbf f(\x)g(t)
+\end{equation}
+
+The vector-valued spatial profile $\mathbf f$ has compact support in
+$\mathbb R^3$, and the scalar temporal profile $g$ is causal and supported
+in a finite interval $[0,T_s]$. Thus, the source is spatially localized
+and acts only for a finite duration. The associated free charge satisfies
+\begin{equation}
+\partial_t\rho+\divg\J=0\quad \rho(\x,0)=0 \label{1.6}
+\end{equation}
+Thus, we can get that the zero initial charge is consistent with the initial Gauss law, and  charge need not remain zero once the current is applied.
+
+\needspace{15\baselineskip}
+At a material interface, let $\n$ point from medium 1 to medium 2,
+and let the subscripts denote the limiting fields on the two sides.
+We assume that the interface carries no free surface current and that
+the support of the prescribed volume current does not intersect the
+interface. With no initial free surface charge, the interface
+conditions are
+\begin{align}
+\n\times(\E_2-\E_1)&=0&
+\n\times(\Hf_2-\Hf_1)&=0\label{eq:interface-tangential}
+\end{align}
+\begin{align}
+\n\cdot(\eps_2\E_2-\eps_1\E_1)&=0&\label{eq:interface-normal}
+\n\cdot(\Hf_2-\Hf_1)&=0
+\end{align}
+
+
+
+These conditions express continuity of tangential $\E$ and $\Hf$
+and of normal $\mathbf D$ and $\mathbf B$. Thus, the normal electric field
+may be discontinuous when the permittivity changes.
+Since on both sides $\mu=1$, the normal magnetic field is continuous
+as well.So at a dielectric interface, even with the absence of the free surface charge, there still could be bound polarization charge.
+
+We model wave propagation in $\mathbb R^3$ and seek the causal outgoing
+solution with no incoming field from infinity. We run FDTD in
+$[-1,1]^3$, with a perfectly matched layer (PML) inside the box near
+its outer boundary to absorb outgoing waves, as described in
+Section~\ref{sec:fdtd}. We then use the fields sampled on an interior
+sphere enclosing the source and dielectric region to reconstruct
+the exterior fields, as described in Section~\ref{sec:exterior}.

@@ -1,0 +1,251 @@
+\section{Verification}\label{sec:verification}
+
+We verify the reconstruction in Section~\ref{sec:exterior} using a point
+dipole in free space, with $\eps(\x)=\mu(\x)=1$ throughout $\mathbb R^3$.
+We record the FDTD fields on the sampling sphere, reconstruct them at
+nine distant observation points, and compare the results with the
+exact dipole fields at those points.
+
+\subsection{Homogeneous dipole reference}
+
+Section~\ref{sec:exterior} gives the retarded potentials of a prescribed
+source in \eqref{eq:retarded-volume-potentials} and the fields obtained
+from them in \eqref{eq:fields-from-potentials}.
+For our test we choose $\mathbf c=\mathbf 0$, $\p_0=(1,-1,1)$, and
+$T_s=1$ in solver units. The dipole moment and current are
+\begin{equation}
+\p(t)=
+\begin{cases}
+\p_0\sin^4(\pi t/T_s), & 0<t<T_s,\\
+0, & \text{otherwise},
+\end{cases}
+\qquad
+\J(\x,t)=(\partial_t\p)(t)\,\delta(\x-\mathbf c).
+\label{eq:dipole-source}
+\end{equation}
+Integrating the continuity equation \eqref{1.6}
+from zero initial charge gives
+\[
+\rho(\x,t)=-\p(t)\cdot\nabla_{\x}\delta(\x-\mathbf c).
+\]
+
+For this source, $r=|\x-\mathbf c|$, $\uvec=(\x-\mathbf c)/r$, and
+$\tau=t-r/c_b$. Evaluating the current integral at $\y=\mathbf c$
+and integrating the charge integral by parts gives
+\begin{align}
+\mathbf A(\x,t)
+&=\frac{(\partial_t\p)(\tau)}{4\pi r},\\
+\phi(\x,t)
+&=-\frac{1}{4\pi\eps_b}
+  \nabla_{\x}\cdot\left(\frac{\p(\tau)}{r}\right)
+ =\frac{1}{4\pi\eps_b}
+  \left[
+  \frac{\uvec\cdot\p(\tau)}{r^2}
+  +\frac{\uvec\cdot(\partial_t\p)(\tau)}{c_b r}
+  \right].
+\end{align}
+
+Applying \eqref{eq:fields-from-potentials} gives the exact fields of our
+dipole pulse for $r>0$, in the form of Kort-Kamp and
+Farina~\cite[p.~113, Eqs.~(19)--(20)]{kortkamp2011}. Here the subscript
+$\tau$ means that the moment and its derivatives are evaluated at $t-r/c_b$.
+\begin{align}
+\E_{\rm exact}(\x,t)
+&=\frac{1}{4\pi\eps_b}
+\left[
+ \frac{3\uvec(\uvec\cdot\p)-\p}{r^3}
+ +\frac{3\uvec(\uvec\cdot\partial_t\p)-\partial_t\p}{c_b r^2}
+ +\frac{\uvec\times(\uvec\times\partial_t^2\p)}{c_b^2r}
+\right]_{\tau},
+\label{eq:dipole-E}\\
+\Hf_{\rm exact}(\x,t)
+&=\frac{1}{4\pi}
+\left[
+ \frac{(\partial_t\p)\times\uvec}{r^2}
+ +\frac{(\partial_t^2\p)\times\uvec}{c_b r}
+\right]_{\tau}.
+\label{eq:dipole-H}
+\end{align}
+In $\E=-\partial_t\mathbf A-\nabla\phi$, the two $1/r$ terms combine
+by the vector identity
+\[
+\uvec(\uvec\cdot\partial_t^2\p)-\partial_t^2\p
+=\uvec\times(\uvec\times\partial_t^2\p).
+\]
+In $\Hf=\curl\mathbf A$, the curl differentiates both $1/r$ and
+$(\partial_t\p)(\tau)$. The corresponding gradients,
+$\nabla(1/r)=-\uvec/r^2$ and $\nabla\tau=-\uvec/c_b$, give the
+two cross products in \eqref{eq:dipole-H}.
+
+\subsection{Numerical setup and exterior comparison}
+
+For each component $\alpha\in\{x,y,z\}$, we distribute the point current
+in \eqref{eq:dipole-source} over the neighboring $E_\alpha$ edges.
+At an edge midpoint $\y$, the current at the half time step is
+\[
+J_\alpha^{n+1/2}(\y)
+=\frac{p_\alpha(t_{n+1})-p_\alpha(t_n)}{\Delta t}\,
+  \delta_h(\y-\mathbf c),\qquad
+\delta_h(\y-\mathbf c)=\frac{1}{h^3}
+  \prod_{d=1}^{3}\max\!\left(1-\frac{|y_d-c_d|}{h},0\right).
+\]
+The time factor is the average of $\partial_t p_\alpha$ over the step.
+Since $h^3\sum_{\y}\delta_h(\y-\mathbf c)=1$ on each component grid,
+the spatial integral of $J_\alpha^{n+1/2}$ equals this average.
+
+\begin{table}[htbp]
+\centering
+\caption{Numerical setup for the homogeneous dipole test.}
+\label{tab:dipole-setup}
+\small
+\begin{tabular}{|l|l|}
+\hline
+\textbf{Parameter} & \textbf{Value} \\ \hline
+FDTD & $[-1,1]^3$, $h=2/N$, $\mathrm{CFL}=0.7$ \\ \hline
+PML & Nominal thickness $0.4$, $m=3$, $R_0=10^{-10}$ \\ \hline
+Sampling sphere & $R=0.325$, $0\le t\le 1.5$ \\ \hline
+Spectral cutoff \eqref{eq:spectral-cutoff} & $\eta=0.99$, $f_{\max}\approx2.333$ \\ \hline
+Phase criterion \eqref{eq:grid-spacing} & $\phi_{\rm tol}=0.5^\circ$, $L=R$, $h_{\max}\approx0.01563$ \\ \hline
+Phase-based refinement & $N=128,208,288,\quad N_\theta\times N_\phi=128\times128$ \\ \hline
+\end{tabular}
+\end{table}
+
+For each grid in Table~\ref{tab:dipole-setup}, we record the FDTD fields
+on the sphere and use \eqref{eq:discrete-exterior-E} and \eqref{eq:discrete-exterior-H}
+to reconstruct the fields at nine points,
+\[
+\x_j=\mathbf c+d\widehat{\uvec}_j,
+\qquad d=100\sqrt{3},\qquad j=1,\ldots,9.
+\]
+The first three unit directions are
+\[
+\widehat{\uvec}_1=\frac{(1,1,1)}{\sqrt{3}},\qquad
+\widehat{\uvec}_2=\frac{(2,3,1)}{\sqrt{14}},\qquad
+\widehat{\uvec}_3=\frac{(3,-2,1)}{\sqrt{14}}.
+\]
+We generate six additional directions uniformly on the unit sphere,
+\[
+\widehat{\uvec}_j=\frac{\mathbf z_j}{|\mathbf z_j|},
+\qquad \mathbf z_j\sim\mathcal N(\mathbf 0,I_3),
+\qquad j=4,\ldots,9,
+\]
+using independent Gaussian vectors and random seed 2026. We keep the
+same nine directions on every grid. Their components are listed in
+Table~\ref{tab:dipole-directions}.
+
+Let $\theta$ be the angle between the observation direction $\uvec$ and
+the dipole axis $\p_0$. The magnetic $1/r$ term contains
+$(\partial_t^2\p)\times\uvec$, whose magnitude is
+$|\partial_t^2\p|\sin\theta$. The electric $1/r$ term has the same
+angular dependence because $\uvec\times\partial_t^2\p$ is perpendicular
+to the unit vector $\uvec$, so the second cross product preserves its length.
+Since $(2,3,1)\cdot(1,-1,1)=0$, both radiation terms attain their
+maximum magnitude in this direction at fixed distance and retarded time.
+The direction $(3,-2,1)$ makes a smaller angle with the dipole axis
+($\theta\approx22.2^\circ$), so both radiation amplitudes are
+$\sin\theta=1/\sqrt{7}$ times their respective maxima, or about $38\%$.
+
+At each point $\x_j$,
+we evaluate \eqref{eq:dipole-E} and \eqref{eq:dipole-H} at the same
+observation times. For $\mathbf F\in\{\E,\Hf\}$, we compute the
+relative time-$L^2$ error over the observation window
+$I=[(d-R)/c_b,\,(d-R)/c_b+T_{\rm end}]$, which contains the full exact pulse.
+\begin{equation}
+e_{\mathbf F,j}(h)=
+\left(
+\frac{
+ \int_I
+ \left|\mathbf F_{\rm rec}(\x_j,t)
+       -\mathbf F_{\rm exact}(\x_j,t)\right|^2\,\dd t
+}{
+ \int_I \left|\mathbf F_{\rm exact}(\x_j,t)\right|^2\,\dd t
+}
+\right)^{1/2}.
+\label{eq:dipole-time-l2}
+\end{equation}
+We evaluate both integrals using the trapezoidal rule.
+For each direction and field, we estimate the observed order
+$p_{\mathbf F,j}$ by fitting
+\[
+\log e_{\mathbf F,j}(h)\approx
+\log C_{\mathbf F,j}+p_{\mathbf F,j}\log h
+\]
+by least squares over the three grid spacings.
+
+\subsection{Far-field results}
+
+At $\x_{\rm obs}=(100,100,100)$, Figure~\ref{fig:dipole-pulse} shows the
+error at each observation time $t_n$ as a percentage of the peak exact field,
+\[
+100\,\frac{\left|\mathbf F_{\rm rec}(\x_{\rm obs},t_n)
+                  -\mathbf F_{\rm exact}(\x_{\rm obs},t_n)\right|}
+          {\displaystyle\max_{t_j\in I}
+           \left|\mathbf F_{\rm exact}(\x_{\rm obs},t_j)\right|},
+\qquad \mathbf F\in\{\E,\Hf\}.
+\]
+We take the maximum over the sampled times in $I$. The upper panels show
+the error against $t_n-t_{\rm arrival}$, where $t_{\rm arrival}=100\sqrt{3}$.
+Before arrival the exact field is zero, so the small signal at negative
+times comes from the reconstruction. Refining the grid reduces the error
+during the pulse and in the tail. In the lower panels, starting $0.05$ time
+units after the pulse ends, the largest residual for each field drops from
+about $0.04\%$ of its exact peak on the $128^3$ grid to $0.008\%$ on the
+$288^3$ grid.
+\begin{figure}[H]
+\centering
+\includegraphics[width=.85\linewidth]{refinement.pdf}
+\caption{Reconstruction error at $(100,100,100)$ during the pulse (top)
+and after it passes (bottom).}
+\label{fig:dipole-pulse}
+\end{figure}
+
+Figure~\ref{fig:dipole-directions} compares the full waveforms using the
+relative time-$L^2$ error in \eqref{eq:dipole-time-l2}. On each grid we
+compute one error for $\E$ and one for $\Hf$ at each of the nine
+observation points, keeping the sphere sampling fixed at $128\times128$.
+All eighteen errors decrease with refinement. For eight directions,
+the fitted orders range from about $1.9$ to $2.0$.
+
+Direction $\widehat{\uvec}_6$ lies about $3.7^\circ$ from the negative
+dipole axis, where the radiation is weak. Its electric errors are
+about $0.24\%$, $0.13\%$, and $0.10\%$, and its magnetic errors are
+about $0.16\%$, $0.11\%$, and $0.096\%$ for $N=128,208,288$.
+The fitted orders are $p_{\E,6}\approx1.11$ and $p_{\Hf,6}\approx0.67$.
+At fixed $N=288$, increasing the sphere sampling from $48\times48$
+to $128\times128$ reduces the error in this direction from about
+$0.75\%$ to $0.10\%$ for $\E$ and from $0.60\%$ to $0.096\%$ for $\Hf$.
+This comparison shows that angular sampling contributes substantially
+to the error near the dipole axis.
+
+\begin{table}[htbp]
+\centering
+\caption{Unit observation directions and fitted convergence orders.
+The angle $\theta_j$ is measured from $\p_0=(1,-1,1)$.
+Direction components are rounded for display.}
+\label{tab:dipole-directions}
+\small
+\begin{tabular}{|c|r|r|r|r|r|r|}
+\hline
+$j$ & $\widehat u_{j,x}$ & $\widehat u_{j,y}$ & $\widehat u_{j,z}$
+    & $\theta_j\,(^\circ)$ & $p_{\E,j}$ & $p_{\Hf,j}$ \\ \hline
+1 &  0.5774 &  0.5774 &  0.5774 &  70.5 & 2.00 & 2.00 \\ \hline
+2 &  0.5345 &  0.8018 &  0.2673 &  90.0 & 1.91 & 1.91 \\ \hline
+3 &  0.8018 & -0.5345 &  0.2673 &  22.2 & 1.93 & 1.93 \\ \hline
+4 & -0.3832 &  0.1162 & -0.9163 & 144.8 & 1.94 & 1.94 \\ \hline
+5 &  0.8934 &  0.4086 & -0.1869 &  80.1 & 1.86 & 1.86 \\ \hline
+6 & -0.6103 &  0.5944 & -0.5236 & 176.3 & 1.11 & 0.67 \\ \hline
+7 & -0.2473 &  0.7883 &  0.5635 & 105.8 & 1.97 & 1.97 \\ \hline
+8 & -0.3320 & -0.4425 &  0.8331 &  57.0 & 1.98 & 1.98 \\ \hline
+9 & -0.6697 & -0.4404 &  0.5980 &  77.7 & 2.00 & 2.00 \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.95\linewidth]{direction_errors.pdf}
+\caption{Relative time-$L^2$ errors in $\E$ and $\Hf$ along nine
+observation directions at $r=100\sqrt{3}$, with $128\times128$ sphere samples.
+The horizontal axis shows the number of cells per axis $N$.
+Legend coordinates are unit vectors rounded to three decimal places.}
+\label{fig:dipole-directions}
+\end{figure}

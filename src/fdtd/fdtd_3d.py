@@ -86,9 +86,9 @@ CUSTOM_FREQUENCY = 0.5       # Cycles per normalized time unit.
 # ===== 2. Material functions =====
 SPHERE_CENTER = (0.0, 0.0, 0.0)
 SPHERE_RADIUS = 0.3
-SPHERE_EPSILON = 2
+SPHERE_EPSILON = 1.5
 DEFAULT_EPSILON = 1.0
-EPSILON_SMOOTHING_SIGMA = 0.0  # Physical length; 0 keeps the sharp interface. Example: 0.02.
+EPSILON_SMOOTHING_SIGMA = 0.025  # Physical length; 0 keeps the sharp interface. Example: 0.02.
 
 
 def epsilon(x, y, z, default=False):

@@ -199,10 +199,14 @@ def run_level(plan, level, points):
         print(flush=True)  # Keep an interruption/traceback off the progress line.
         raise
     np.testing.assert_allclose(times,np.arange(plan['steps']+1)*plan['dt'],rtol=1e-13,atol=1e-14)
-    return dict(times=np.asarray(times),E=np.asarray(electric),H=np.asarray(magnetic),
+    result = dict(times=np.asarray(times),E=np.asarray(electric),H=np.asarray(magnetic),
                 cells=np.asarray(cells),spacing=mesh['spacing'],bounds=mesh['bounds'],
                 dt=solution['dt'],steps=steps,pml_cells=settings['pml_cells'],
                 material_note=material_label(solution))
+    if 'epsilon_fields' in solution:
+        arrays = solution['epsilon_fields']
+        result['epsilon_range'] = (min(a.min() for a in arrays), max(a.max() for a in arrays))
+    return result
 
 
 def space_time_norm(values, times, weights):
@@ -269,7 +273,8 @@ def compare_levels(results, normals, weights):
 
 
 @scientific_plot
-def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=None):
+def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=None,
+               epsilon_range=None, sigma=None):
     """Plot differences with actual (Nx,Ny,Nz) counts, including PML cells.
 
     grid_cells contains the coarse, medium and fine counts from run results;
@@ -283,6 +288,12 @@ def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=No
     coarse,medium,fine=grid_names
     pair_labels=(f'{coarse} vs {medium}',f'{medium} vs {fine}')
     grid_note=f'Total cells (PML included): coarse {coarse}, medium {medium}, fine {fine}'
+    setup = material_note or ''
+    if epsilon_range is not None:
+        low, high = epsilon_range
+        setup = rf'$\varepsilon_{{\min}}={low:g},\ \varepsilon_{{\max}}={high:g}$'
+    if sigma is not None:
+        setup += rf'   Gaussian width $\sigma={sigma:g}$'
     fig,axes=plt.subplots(2,2,figsize=(11,7),sharex=True,layout='constrained')
     for i,ax in enumerate(axes.flat):
         ax.plot(times,100*curves[i,0],color=COLORS[0],label=pair_labels[0])
@@ -290,16 +301,16 @@ def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=No
         ax.set_title(FIELD_LABELS[i]+rf': observed $p = {table[i,4]:.2f}$')
         ax.set_xlabel('Time $t$ (solver units)'); ax.set_ylabel('Peak-normalized difference (%)')
         ax.grid(True);ax.legend()
-    fig.suptitle('Variable dielectric: sphere self-convergence\n'+grid_note,fontsize=12)
-    paths=save_figure(fig,output_dir/'sphere_difference', material=material_note);plt.close(fig)
+    fig.suptitle('Field differences on the sampling sphere\n'+grid_note+'\n'+setup,fontsize=12)
+    paths=save_figure(fig,output_dir/'sphere_difference', show_material=False);plt.close(fig)
     fig,ax=plt.subplots(figsize=(7,4),layout='constrained')
     x=np.arange(4)
     ax.bar(x-.18,100*table[:,2],.36,label=pair_labels[0],color=COLORS[0])
     ax.bar(x+.18,100*table[:,3],.36,label=pair_labels[1],color=COLORS[1])
     ax.set_xticks(x,FIELD_LABELS);ax.set_ylabel('Relative space-time difference (%)')
     ax.legend();ax.grid(axis='y');ax.set_title('Common finest-grid normalization')
-    fig.suptitle(grid_note,fontsize=10)
-    paths+=save_figure(fig,output_dir/'convergence_comparison', material=material_note);plt.close(fig)
+    fig.suptitle(grid_note+'\n'+setup,fontsize=10)
+    paths+=save_figure(fig,output_dir/'convergence_comparison', show_material=False);plt.close(fig)
     return paths
 
 
@@ -341,7 +352,8 @@ def main():
             print(f'{label}: differences={100*row[2]:.5g}%, {100*row[3]:.5g}%; p={row[4]:.4g}; conditional fine estimate={100*row[5]:.5g}%')
     for path in save_plots(results[0]['times'],table,curves,output_dir,
                            grid_cells=[result['cells'] for result in results],
-                           material_note=material_label(results[-1])): print('Saved:',path)
+                           material_note=material_label(results[-1]),
+                           epsilon_range=results[-1].get('epsilon_range'), sigma=sigma): print('Saved:',path)
     print('Data:',output_dir)
     return results,table
 

@@ -10,6 +10,12 @@ import nonuniform_sphere_convergence as study
 
 
 class SharedConvergenceTests(unittest.TestCase):
+    def setUp(self):
+        # These coarse-grid fixtures use the sharp dielectric interface.
+        smoothing = patch.object(study.fdtd_3d, "EPSILON_SMOOTHING_SIGMA", 0.0)
+        smoothing.start()
+        self.addCleanup(smoothing.stop)
+
     def plan(self):
         with patch.multiple(study.fdtd_3d,NX=32,NY=32,NZ=32,SPHERE_EPSILON=1.2),patch.object(study.freq,'PHASE_TOL_DEG',180):
             with patch.object(study.fdtd_3d,'configure_grid',wraps=study.fdtd_3d.configure_grid) as planner:

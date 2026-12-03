@@ -14,6 +14,19 @@ import yee_solver
 
 
 class FDTDDipoleCheck(unittest.TestCase):
+    def test_random_observers_are_reproducible_unit_vectors(self):
+        directions = check.random_directions(6, 2026)
+        self.assertEqual(directions.shape, (6, 3))
+        np.testing.assert_allclose(np.linalg.norm(directions, axis=1), 1.)
+        np.testing.assert_array_equal(directions, check.random_directions(6, 2026))
+        self.assertEqual(check.random_directions(0, 2026).shape, (0, 3))
+
+    def test_order_from_exact_errors_on_unequal_grids(self):
+        h = 2 / np.array([128, 208, 288])
+        self.assertAlmostEqual(check.estimate_order(h, 0.7 * h**1.75), 1.75)
+        self.assertTrue(np.isnan(check.estimate_order(h, [0.2, 0.1, 0.0])))
+        self.assertTrue(np.isnan(check.estimate_order(h[:1], [0.2])))
+
     def test_source_moment_and_position_on_staggered_grids(self):
         # Off-grid source tests the two-point weights in every direction.
         with patch.object(check, "CENTER", (.023, -.017, .031)):
@@ -45,6 +58,7 @@ class FDTDDipoleCheck(unittest.TestCase):
         np.testing.assert_allclose(accumulated, prescribed, rtol=1e-12, atol=1e-13)
         np.testing.assert_allclose(accumulated[-1], 0., atol=1e-13)
 
+    @patch.object(check, "T_END", 2.5)  # Cover the in-box probe's full retarded-time window.
     def test_reference_fields_do_not_supply_numerical_fields(self):
         with contextlib.redirect_stdout(io.StringIO()):
             baseline = check.record_fdtd(24, 1., 8, 16)
@@ -64,6 +78,7 @@ class FDTDDipoleCheck(unittest.TestCase):
             self.assertGreater(np.linalg.norm(changed[key]), 0.)
         self.assertGreater(np.linalg.norm(baseline["surface_absolute_E"]-changed["surface_absolute_E"]), 0.)
 
+    @patch.object(check, "T_END", 2.5)
     def test_grid_refinement_and_expanded_domain(self):
         results = []
         with contextlib.redirect_stdout(io.StringIO()):
@@ -90,6 +105,7 @@ class FDTDDipoleCheck(unittest.TestCase):
                 self.assertLess(boundary_change, .001)
                 self.assertLess(boundary_change, .05*original[prefix+"relative_time_l2_"+field])
 
+    @patch.object(check, "T_END", 2.5)
     def test_zero_source_and_invalid_geometry(self):
         with patch.object(check, "P0", (0., 0., 0.)), contextlib.redirect_stdout(io.StringIO()):
             result = check.run_check(24, 1., 8, 16)

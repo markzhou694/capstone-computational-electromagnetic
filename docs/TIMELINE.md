@@ -1302,3 +1302,84 @@ See COLLABORATION.md for the recording and correction procedure.
 
 - Codex for Xiaodi on local main at 91f4cfc. In src/fdtd/nonuniform_sphere_convergence.py, added angular-grid and mesh-ratio CLI controls, separated smoothed sphere outputs by physical Gaussian width and saved the actual width and angular counts in each NPZ. Updated docs/PROJECT_STATUS.md.
 - Verified sphere-only recording, plot, CSV and saved metadata on reduced 36, 44 and 48 grids using sigma 0.025 and 6 by 12 angular samples. Six existing sphere convergence tests passed. No production-resolution run.
+
+## 2026-12-03T10:37:34-05:00 | Material parameters in sphere convergence plots
+
+- Labeled the sampled Yee-grid permittivity extrema and Gaussian width above the plots. Regenerated the sigma 0.02 figures from saved sphere fields and checked the recomputed convergence table against the original CSV.
+- Fixed the sharp-interface unit test fixture to use its own Gaussian width. All six nonuniform sphere convergence tests passed.
+
+## 2026-12-03T10:44:12-05:00 | 3D Gaussian material comparison
+
+- Codex for Xiaodi, local main 2f7c2b2. Added src/fdtd/plot_gaussian_epsilon.py for matched cutaways before and after applying fdtd_3d.smoothed_epsilon on an Ex grid. The current fdtd_3d.py width was observed to change to 0.1 independently during this task.
+- Generated and inspected local plots in src/outputs/gaussian_epsilon for 160 cells per axis and physical widths 0.02 and 0.1. Checked exact equality at width zero and agreement within 4.5e-16 with separately constructed discrete Gaussian weights at width 0.02. No time stepping was required.
+
+## 2026-12-03T11:48:48-05:00 | Exact-reference dipole convergence orders
+
+- Codex for Xiaodi on local main at 2f7c2b2. Added per-observer E/H log-log fits of far-field time-L2 errors against actual mesh spacings in src/fdtd/fdtd_dipole_check.py. Saved the fitted orders in the direction plot and direction_orders.csv.
+- Replotted the saved 128/208/288 sweep, checked all six slopes with the independent covariance formula, and exercised the real 24/32/40-cell sweep in a temporary directory. Added a known-power regression in src/tests/test_fdtd_dipole_check.py and set the in-box probe tests' recording duration to 2.5 to cover their required window. All six module tests passed.
+
+## 2026-12-03T11:53:52-05:00 | Random observers in the dipole order check
+
+- Codex for Xiaodi on local main at 2f7c2b2. Extended src/fdtd/fdtd_dipole_check.py with six uniform solid-angle observers, seed 2026, reusing each Yee run at fixed distance. Prescribed and random observers have separate figures and tables. Added a reproducibility check in src/tests/test_fdtd_dipole_check.py.
+- Ran 90, 110 and 130 cells per axis with 48 by 48 angular samples. Verified all observer positions and 12 random fitted orders from the saved CSVs under src/outputs/fdtd_dipole/far_grid_90_110_130_directions/random_seed2026_n6. Five directions showed decreasing errors for both fields; the direction 3.74 degrees from the negative dipole axis had fitted orders -0.08 and -0.77. All seven dipole tests passed. The 128/208/288 sweep was not rerun.
+
+## 2026-12-03 | Near-axis dipole angular refinement at fixed N=130
+
+- Codex for Xiaodi, local main at 2f7c2b2. Recorded 48 by 48 and 96 by 96 angular grids in the same 242-step N=130 dipole solve and reconstructed the third seed-2026 observer over the original 243 observation times. The baseline reproduced the previous CSV. Relative time-L2 errors decreased from 0.68403% to 0.32394% for E and from 0.62398% to 0.24847% for H. Checked both norms independently from the waveforms.
+- Local results and observer traces: src/outputs/fdtd_dipole/far_grid_90_110_130_directions/random_seed2026_n6/near_axis_N130/. The experiment addresses angular sensitivity on one Yee grid.
+
+## 2026-12-03T13:44:03-05:00 | Started requested 96 by 96 dipole sweep
+
+- Codex for Xiaodi on local main 2f7c2b2. Set REFINEMENT_N_THETA and REFINEMENT_N_PHI to 96 in src/fdtd/fdtd_dipole_check.py and started its normal entry point, retaining the phase-planned grids and nine observation directions. Archived the completed 48 by 48 outputs under src/outputs/fdtd_dipole/far_grid_refinement/sampling_48x48_20261203_134403 before rerunning.
+- Current run log: src/outputs/fdtd_dipole/far_grid_refinement/run_96x96_20261203.log. Completion and output checks pending.
+
+## 2026-12-03T14:21:18-05:00 | Completed requested 96 by 96 dipole sweep
+
+- Codex for Xiaodi, local main 2f7c2b2. The original fdtd_dipole_check.py entry point completed 128/208/288-cell grids and all nine directions with 96 by 96 sphere samples. Started at 13:44 and finished at about 14:21. Current results reside in src/outputs/fdtd_dipole/far_grid_refinement; the earlier 48 by 48 run remains in sampling_48x48_20261203_134403.
+- Verified sampling/count metadata in all three NPZs, independently recomputed primary-observer time-L2 errors, checked all 18 fitted slopes by covariance, and checked all observer radii and CSV grid counts. Near-axis errors in percent were E=0.34726/0.18049/0.18414 and H=0.28475/0.16635/0.15892, with fitted orders 0.8263 and 0.7493. Other fitted orders ranged from 1.792 to 2.027. Near-axis E is not monotone on the last two meshes.
+
+## 2026-12-03T15:50:17-05:00 | Numbered directions for the dipole report
+
+- Codex for Xiaodi on local main 2f7c2b2. Extended src/fdtd/fdtd_dipole_check.py to export an all_directions comparison with numbered unit-vector labels, full-precision direction CSV, and a bordered LaTeX direction table. Existing prescribed and random output groups continue to be generated.
+- Regenerated the unified 96 by 96 comparison from the completed 128/208/288 sweep and checked all nine coordinates and 18 fitted orders against those saved outputs. Verified the normal entry point on temporary 24/32/40-cell grids, visually inspected the figure, compiled the LaTeX table, and passed all seven existing dipole tests. Production FDTD was not rerun for this presentation change.
+
+## 2026-12-03T16:04:00-05:00 | Chapter 6 and unit-direction plot presentation
+
+- Codex for Xiaodi on local main 2f7c2b2. Updated ../readings/comp_elemag_final_project/project_summary_sections/06_verification.tex with nine unit directions, the completed 96 by 96 setup, the observation window, fitted-order definition, data-checked direction/order table, and near-axis angular sensitivity. Replaced the two chapter figure assets and copied the supporting 96 by 96 CSVs into that report's project_summary_assets/data.
+- Changed src/fdtd/fdtd_dipole_check.py direction plots to actual spacing h=2/N (coarse to fine left to right) and normalized numeric direction labels. Regenerated the completed-run plots, confirmed their fitted orders, and checked the normal entry point on reduced grids. An independently saved version of the script during this task removed the all-direction exporter and set the next sweep to 128 by 128; restored the requested all-direction plot group and retained that sampling setting. Authorship of the concurrent save is unverified.
+- Compiled the report to ../readings/comp_elemag_final_project/PROJECT_SUMMARY.pdf with resolved cross-references and visually inspected Chapter 6 pages. The installed TeX lacks caption.sty, so a temporary CTAN caption package under /private/tmp was used for this build. A pre-existing 2.4pt overfull line in Chapter 2 remains.
+
+## 2026-12-03T16:55:00-05:00 | Synchronized latest 128 by 128 observer results
+
+- Codex for Xiaodi on local main 2f7c2b2. Verified the prescribed and random direction outputs saved at 16:43 both contain the latest 128 by 128 sweep. The all_directions group was stale at 96 by 96. Archived that combined group and regenerated it from the current CSVs, checking all 18 slopes.
+- Updated ../readings/comp_elemag_final_project/project_summary_sections/06_verification.tex and its two figure assets and supporting CSVs for the latest run. All 18 observer errors decrease. Near-axis fitted orders are 1.1092 and 0.6720; the finest-grid relative errors are 0.1010% and 0.09620%.
+- The open document compiled successfully using the desktop editor compiler. Checked every table order against the saved CSV and visually inspected the combined plot. No FDTD rerun.
+
+## 2026-12-03 | Default dipole plot now includes every observer
+
+- Codex for Xiaodi on local main 2f7c2b2. Changed src/fdtd/fdtd_dipole_check.py so direction_errors.pdf and its CSVs at the output root contain all observers. Prescribed directions retain their own subgroup, random directions retain theirs, and all_directions remains a matching copy for existing links. The normal entry prints the combined figure path.
+- Updated the current saved outputs to that layout, preserving the previous root three-direction outputs in prescribed_directions. A real reduced 24/32/40-cell sweep verified 27 combined error rows, nine prescribed rows, 18 random rows, identical root/all_directions PDFs, and the final path message.
+
+## 2026-12-03 | Restored N on the dipole convergence axes
+
+- Codex for Xiaodi changed src/fdtd/fdtd_dipole_check.py to plot direction errors against the number of cells per axis N, retaining normalized numeric direction labels and fitting orders against h. Regenerated the saved 128 by 128 figures and verified unchanged fitted orders.
+- Synchronized the direction figure and its caption in ../readings/comp_elemag_final_project/project_summary_sections/06_verification.tex. The desktop editor compiled the updated document successfully.
+
+## 2026-12-03 | Dipole direction angles in Table 2
+
+- Codex for Xiaodi added the angle to p0=(1,-1,1), in degrees, to Table 2 in ../readings/comp_elemag_final_project/project_summary_sections/06_verification.tex. Computed angles from the full-precision saved unit vectors. The near-axis sixth direction is 176.3 degrees from p0, consistent with 3.7 degrees from its negative.
+- The edited document compiled successfully with the desktop editor compiler.
+
+## 2026-12-03 | Formulation paragraph on the finite FDTD box
+
+- Codex for Xiaodi updated the closing paragraph of ../readings/comp_elemag_final_project/project_summary_sections/01_model.tex to identify the FDTD box [-1,1]^3, the PML inside its outer boundary, and exterior reconstruction from the enclosing sampling sphere. Existing references to Sections 3 and 5 are used.
+- The updated project compiled successfully with the desktop editor compiler.
+
+## 2026-12-03T18:58:09-05:00 | Authorized latest-file publication
+
+- Changed by Codex for Xiaodi on local main, starting commit 2f7c2b2. Xiaodi explicitly requested pushing all latest files while preserving the running computation. Observed PID 20910 running fdtd_dipole_check.py before publication.
+- Included current source edits in src/fdtd/fdtd_3d.py, src/fdtd/fdtd_dipole_check.py, src/fdtd/field_extraction.py, src/fdtd/nonuniform_sphere_convergence.py, and src/fdtd/plot_gaussian_epsilon.py, with src/tests/test_fdtd_dipole_check.py and src/tests/test_nonuniform_sphere_convergence.py. The current dielectric parameters are epsilon=1.5, Gaussian width 0.025, and extraction angular grid 48 by 48; authorship of independent parameter edits is unverified.
+- Synchronized the latest report from ../readings/comp_elemag_final_project into docs/PROJECT_SUMMARY.tex, docs/PROJECT_SUMMARY_README.md, docs/project_summary_sections/, and docs/project_summary_assets/. Updated docs/PROJECT_STATUS.md and docs/TIMELINE.md. The explicit publication request covers these formerly ignored report paths; repository ignore/governance files are unchanged. Raw src/outputs/ data retain their existing ignore treatment.
+- Fetched origin and confirmed local and remote main agree before committing. Reviewed diffs, syntax-checked seven changed Python files, checked newly included report file sizes and credential-like content, and compiled the active report successfully. Prior task entries record numerical regressions; no new production solve was launched for publication.
+- The editable report is published with its figures and CSV evidence. The stale locally exported report PDF is omitted. The running 128/256/384-cell sweep has no completed N384 output at this observation.
+- Publication-copy cleanup removed inherited trailing whitespace in the copied TeX sections only. The active report sources and running solver files were not rewritten for that cleanup.

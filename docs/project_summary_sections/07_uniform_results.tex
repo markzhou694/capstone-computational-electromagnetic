@@ -1,0 +1,31 @@
+\section{Homogeneous verification results}\label{sec:uniform}
+\subsection{Sphere refinement}
+The homogeneous dipole test uses $\eps=\mu=1$, $R=0.325$, $T_p=1$, $T=2$,
+$\p_0=(1,-1,1)$ and $24\times48$ sphere samples. The total box is $[-1,1]^3$;
+$\mathrm{CFL}=0.95$, requested PML thickness is $0.4$, polynomial order is 3,
+and the attenuation target is $10^{-12}$. The grid planner uses a 10-degree phase
+tolerance and 99.99\% retained source energy. The saved even meshes are
+$N=48,54,60,66,72,78,84$ per axis, including PML.
+\begin{figure}[H]
+\centering\includegraphics[width=.74\linewidth]{sphere_convergence.pdf}
+\caption{Independent exact-solution comparison on the extraction sphere.
+The dashed line indicates second-order scaling, not an error bound.}
+\end{figure}
+\subsection{Exterior observer comparison}
+Separate saved tests evaluate $\x_v=(0.45,0.10,0.05)$ outside the sphere $R=0.325$,
+with unit medium, $\p_0=(1,-1,1)$ and $T_p=1$.
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}Yrr@{}}\toprule
+Route to the observer & $\E$ error (\%) & $\Hf$ error (\%)\\\midrule
+Exact sphere $\rightarrow$ direct integral & 0.0694 & 0.0685\\
+FDTD sphere $\rightarrow$ direct integral & 0.5168 & 0.5195\\
+Direct FDTD probe & 0.6092 & 0.6384\\
+\bottomrule
+\end{tabularx}\end{center}
+Errors are relative time-$L^2$ norms. The exact-input integral uses
+$128\times128$ samples and $\Delta t=0.005$. The FDTD case uses $N=120$, $256\times256$ sphere samples, $T=2.5$,
+$\Delta t=2.5/372$, CFL fraction $0.7$ and 24 PML cells per side
+(target $10^{-10}$). These are separate accuracy tests, not a matched-cost
+comparison of computational efficiency.
+
+\subsection{Discussion}

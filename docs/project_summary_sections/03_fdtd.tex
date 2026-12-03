@@ -1,0 +1,307 @@
+
+\section{FDTD discretization}\label{sec:fdtd}
+
+We discretize the Maxwell system introduced in Section~1
+using the finite-difference time-domain (FDTD) method
+on a bounded computational domain $\Omega$.
+The spatial resolution is determined by the criterion
+derived in Section~2, and a perfectly matched layer
+(PML) is introduced to approximate the outgoing
+solution in the unbounded domain.
+
+\subsection{Yee grid and updates}
+
+We use a uniform cubic Yee grid with spacing $h$,
+where the electric field components are defined at
+cell edges and the magnetic field components at
+face centers as following:
+
+\begin{equation}
+\begin{aligned}
+E_x &: (x_{i+1/2},y_j,z_k)
+& H_x &: (x_i,y_{j+1/2},z_{k+1/2})\\
+E_y &: (x_i,y_{j+1/2},z_k)
+& H_y &: (x_{i+1/2},y_j,z_{k+1/2})\\
+E_z &: (x_i,y_j,z_{k+1/2})
+& H_z &: (x_{i+1/2},y_{j+1/2},z_k)
+\end{aligned}
+\end{equation}
+
+For $\alpha\in\{x,y,z\}$, we define the centered
+finite-difference operator $\delta_\alpha F(\mathbf{x})$ as:
+
+\[
+\delta_\alpha F(\mathbf{x})
+=
+\frac{
+F(\mathbf{x}+\frac{h}{2}\mathbf{e}_\alpha)
+-
+F(\mathbf{x}-\frac{h}{2}\mathbf{e}_\alpha)
+}{h}
+\]
+
+where $\mathbf{e}_\alpha$ is the corresponding
+coordinate unit vector. The discrete curl is then computed as:
+
+\begin{equation}
+\nabla_h\times\mathbf{F}
+=
+\begin{pmatrix}
+\delta_y F_z-\delta_z F_y\\
+\delta_z F_x-\delta_x F_z\\
+\delta_x F_y-\delta_y F_x
+\end{pmatrix}
+\end{equation}
+
+To preserve the mathematical structure of Maxwell's equations and maintain the numerical accuracy, the spatial staggering ensures that the discrete curl
+of $\mathbf{E}$will be evaluated at the locations of
+$\mathbf{H}$, and vice versa.
+
+In time domain, the electric field is defined at integer
+time levels $t_n=n\Delta t$, while the magnetic field
+is defined at half-integer time levels.
+Applying centered finite differences to equation \eqref{eq:maxwell-curl},
+with $\mu=1$, gives the explicit leapfrog updates
+
+\begin{align}
+\mathbf{H}^{n+1/2}
+&=
+\mathbf{H}^{n-1/2}
+-\Delta t\,\nabla_h\times\mathbf{E}^{n}\\
+\mathbf{E}^{n+1}
+&=
+\mathbf{E}^{n}
++\frac{\Delta t}{\varepsilon_h}
+\left(
+\nabla_h\times\mathbf{H}^{n+1/2}
+-\mathbf{J}^{n+1/2}
+\right)
+\end{align}
+
+where $\varepsilon_h$ denotes the permittivity
+sampled at the corresponding electric field
+locations.
+
+The charge conservation law \eqref{1.6} is discretized as
+
+\begin{equation}
+\rho^{n+1}
+=
+\rho^n-\Delta t\,
+\nabla_h\cdot\mathbf{J}^{n+1/2}
+\end{equation}
+
+Since the staggered difference operators satisfy the relation
+$\nabla_h\cdot(\nabla_h\times\mathbf{F})=0$,
+the discrete Gauss laws are preserved under
+consistent initial conditions in the PML-free
+region. For fields smooth enough, Taylor expansion of the centered
+Yee differences~\cite{yee1966} gives a local
+truncation error of $\mathcal{O}(h^2+\Delta t^2)$.
+This estimate also applies to smoothly varying
+permittivity, but is not necessarily valid for stencils
+crossing discontinuous material interfaces.
+
+The magnetic
+field, which is for the sphere extraction in Section 4, is synchronized with the electric field by:
+
+\begin{equation}
+\mathbf{H}^{n}
+=
+\frac{
+\mathbf{H}^{n-1/2}+\mathbf{H}^{n+1/2}
+}{2}
+=
+\mathbf{H}^{n-1/2}
+-\frac{\Delta t}{2}
+\nabla_h\times\mathbf{E}^{n}
+\end{equation}
+
+\subsection{Time step}
+
+Following the CFL stability condition in Section~2,
+the maximum admissible time step with a prescribed
+safety factor is
+
+\begin{equation}
+\Delta t_{\mathrm{CFL}}
+=
+\frac{\mathrm{CFL}\,h}{\sqrt{3}\,c_{\max}},
+\qquad 0<\mathrm{CFL}<1.
+\end{equation}
+
+Given the final simulation time $T$, we choose
+
+\begin{equation}
+N_t=
+\left\lceil
+\frac{T}{\Delta t_{\mathrm{CFL}}}
+\right\rceil,
+\qquad
+\Delta t=\frac{T}{N_t}.
+\end{equation}
+
+Thus, the final time level coincides with $T$
+while satisfying the stability restriction.
+For spatial refinement studies, a common time step
+may be used across different grids, provided that
+it satisfies the CFL condition on the finest grid.
+
+
+\subsection{Material assignment}
+
+The piecewise-constant permittivity in (1.1)
+is sampled directly at the corresponding Yee
+locations. Let $\mathbf{q}^{E_\alpha}_{ijk}$
+denote the spatial location of component $E_\alpha$.
+We assign
+
+\begin{equation}
+\varepsilon_\alpha(i,j,k)
+=
+\begin{cases}
+\varepsilon_m,
+& \mathbf{q}^{E_\alpha}_{ijk}\in\Omega_m,\\
+1,
+& \mathbf{q}^{E_\alpha}_{ijk}\notin\Omega_m,
+\end{cases}
+\end{equation}
+
+and evaluate the prescribed volume current at the
+same locations:
+
+\[
+J_\alpha^{n+1/2}(i,j,k)
+=
+J_\alpha\left(
+\mathbf{q}^{E_\alpha}_{ijk},
+(n+\tfrac12)\Delta t
+\right).
+\]
+
+Since the material interface is represented by
+pointwise sampling on a Cartesian grid rather
+than an interface-fitted discretization, additional
+errors may arise near discontinuities of
+$\varepsilon$. Consequently, the second-order
+accuracy in homogeneous regions does not
+necessarily imply second-order global convergence
+for the variable-dielectric problem.
+
+
+\subsection{PML}
+
+To approximate the outgoing solution on
+$\mathbb{R}^3$, we surround the physical region
+$\Omega_{\mathrm{phys}}$ with an artificial
+absorbing layer $\Omega_{\mathrm{PML}}$.
+Both the dielectric region and the current source
+are contained in $\Omega_{\mathrm{phys}}$.
+
+Let $d_h$ denote the actual PML thickness on the
+grid, and let $\ell_\alpha(\mathbf{x})$ denote the
+distance into the layer along coordinate direction
+$\alpha$. We use the polynomial conductivity profile
+
+\begin{equation}
+\sigma_\alpha(\mathbf{x})
+=
+\sigma_{\max}
+\left(\frac{\ell_\alpha(\mathbf{x})}{d_h}\right)^m,
+\end{equation}
+
+where $\ell_\alpha=0$ in the physical region
+and $m$ is the polynomial order.
+For a prescribed round-trip amplitude attenuation
+target $R_0$, the continuous normal-incidence
+attenuation model gives
+
+\begin{equation}
+R_0
+=
+\exp\left(
+-2Z_b\int_0^{d_h}\sigma_\alpha(\ell)\,d\ell
+\right),
+\qquad
+\sigma_{\max}
+=
+-\frac{(m+1)\log R_0}{2Z_b d_h},
+\end{equation}
+
+where $Z_b=\sqrt{\mu_b/\varepsilon_b}=1$
+in our normalized background.
+
+We use the auxiliary-field PML formulation
+described in Jin [1, Sec.~8.5.3].
+Define the coefficients
+
+\[
+a_\alpha=1-\frac{\sigma_\alpha\Delta t}{2},
+\qquad
+b_\alpha=1+\frac{\sigma_\alpha\Delta t}{2},
+\]
+
+evaluated at the corresponding staggered grid
+locations. For each cyclic permutation
+$(p,q,r)$ of $(x,y,z)$, the magnetic updates are
+\begin{align}
+B_p^{n+1/2}
+&=
+\frac{
+a_q B_p^{n-1/2}
+-\Delta t(\nabla_h\times\mathbf{E}^n)_p
+}{b_q},\\
+H_p^{n+1/2}
+&=
+\frac{
+a_r H_p^{n-1/2}
++b_p B_p^{n+1/2}
+-a_p B_p^{n-1/2}
+}{b_r}.
+\end{align}
+
+Similarly, the electric updates are
+\begin{align}
+D_p^{n+1}
+&=
+\frac{
+a_q D_p^n
++\Delta t
+\left[
+(\nabla_h\times\mathbf{H}^{n+1/2})_p
+-J_p^{n+1/2}
+\right]
+}{b_q},\\
+E_p^{n+1}
+&=
+\frac{1}{b_r}
+\left[
+a_r E_p^n
++
+\frac{
+b_p D_p^{n+1}-a_p D_p^n
+}{\varepsilon_p}
+\right].
+\end{align}
+
+Within the PML, $\mathbf{D}$ and $\mathbf{B}$
+serve as auxiliary fields. In the physical region,
+$\sigma_\alpha=0$ for all coordinate directions,
+so $a_\alpha=b_\alpha=1$, and the above equations
+reduce to the standard Yee updates.
+
+At the exterior boundary, we impose the perfect
+electric conductor (PEC) condition
+
+\begin{equation}
+\mathbf{n}\times\mathbf{E}=0
+\qquad\text{on }\partial\Omega.
+\end{equation}
+
+Outgoing waves are attenuated before reaching
+the exterior boundary and again upon reflection.
+The prescribed attenuation target $R_0$ does not
+provide a rigorous bound on the discrete reflection
+error. The extraction sphere introduced in
+Section~4 is therefore placed entirely within
+the PML-free homogeneous background.

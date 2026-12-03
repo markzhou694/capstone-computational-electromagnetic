@@ -1,0 +1,36 @@
+\section{Variable-dielectric self-convergence}\label{sec:nonuniform}
+The latest completed experiment uses the actual prescribed-current/material
+configuration from \texttt{fdtd\_3d.py} and the shared grid planner.
+The dielectric sphere has radius $0.3$ and permittivity $1.5$, surrounded by
+background permittivity $1$; $\mu=1$. The extraction radius is $0.44411765$,
+so its interpolation stencils are outside the material interface.
+
+The three total meshes are $136^3$, $204^3$ and $306^3$, including PML.
+Their physical interior counts are $80^3$, $120^3$ and $180^3$, and their
+spacings are $0.01470588$, $0.00980392$ and $0.00653595$.
+All use the same physical interior, PML thickness $0.41176471$, sphere samples
+($16\times32$), and 558 time steps over $T=2$.
+
+Without an exact solution for this configuration, we compare successive fields.
+For $h_c/h_m=h_m/h_f=r=1.5$, the observed spatial order is
+\begin{equation}
+p=\frac{\log\bigl(\|\E_c-\E_m\|_{L^2(\Gamma\times[0,T])}/
+ \|\E_m-\E_f\|_{L^2(\Gamma\times[0,T])}\bigr)}{\log r},
+\end{equation}
+\begin{center}\small
+\begin{tabular}{@{}lrr@{}}\toprule
+Field & Observed $p$ & Medium--fine difference / fine norm (\%)\\\midrule
+$\E$ & 1.771 & 0.3100\\
+$\Hf$ & 1.750 & 0.4063\\
+$\E_t$ & 1.761 & 0.3828\\
+$\Hf_t$ & 1.740 & 0.4044\\\bottomrule
+\end{tabular}\end{center}
+\begin{figure}[H]
+\centering\includegraphics[width=.74\linewidth]{nonuniform_sphere_difference.pdf}
+\caption{Latest saved sphere differences. Legends identify the actual total
+mesh counts, including PML. Curves use peak normalization; the table uses
+space-time norms. Neither quantity is an exact-solution error.}
+\end{figure}
+
+% Derivation: E_h=E+h^p C+o(h^p), fixed refinement ratio; subtract adjacent meshes.
+\subsection{Discussion}

@@ -1,0 +1,79 @@
+ % Evidence snapshot: 28 November 2026. Compile twice with pdflatex.
+% Self-contained figures/data: project_summary_assets/.
+\documentclass[10pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=.9in]{geometry}
+\usepackage{caption}
+\captionsetup{font=small}
+\usepackage{amsmath,amssymb,bm,graphicx,booktabs,tabularx,array}
+\usepackage{microtype,xcolor,titlesec,needspace,float}
+\usepackage[colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue!45!black]{hyperref}
+\hypersetup{pdftitle={Beyond Computational Boundaries: Project Working Draft},pdfauthor={Xiaodi Zhou and Guanlin Wang}}
+
+
+
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{.65em}{}
+\titlespacing*{\section}{0pt}{14pt}{7pt}
+\titlespacing*{\subsection}{0pt}{9pt}{4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\setlength{\emergencystretch}{2em}
+\setlength{\textfloatsep}{12pt}
+
+
+
+
+
+
+\renewcommand{\arraystretch}{1.15}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\E}{\mathbf E}
+\newcommand{\Hf}{\mathbf H}
+\newcommand{\J}{\mathbf J}
+\newcommand{\M}{\mathbf M}
+\newcommand{\p}{\mathbf p}
+\newcommand{\n}{\mathbf n}
+\newcommand{\x}{\mathbf x}
+\newcommand{\y}{\mathbf y}
+\newcommand{\uvec}{\mathbf u}
+\newcommand{\dd}{\,\mathrm d}
+\newcommand{\R}{\mathbb R}
+\newcommand{\eps}{\varepsilon}
+\newcommand{\curl}{\nabla\times}
+\newcommand{\divg}{\nabla\cdot}
+\makeatletter
+\let\inputtable\@@input
+\makeatother
+\numberwithin{equation}{section}
+\setcounter{tocdepth}{1}
+\setcounter{secnumdepth}{2}
+\graphicspath{{project_summary_assets/}}
+\clubpenalty=10000
+\widowpenalty=10000
+\raggedbottom
+
+\begin{document}
+% Overview and clickable contents.
+\input{project_summary_sections/00_overview}
+\clearpage
+% 1--2: assumptions, source spectrum and spatial grid.
+\input{project_summary_sections/01_model}
+\input{project_summary_sections/02_grid}
+% 3--4: FDTD, PML and sphere data.
+\input{project_summary_sections/03_fdtd}
+\input{project_summary_sections/04_surface}
+% 5: known-data exterior surface representation.
+\input{project_summary_sections/05_exterior}
+% 6: independent reference and error definitions.
+\input{project_summary_sections/06_verification}
+% 7--8: separate saved experiments.
+\input{project_summary_sections/07_uniform_results}
+\input{project_summary_sections/08_nonuniform_results}
+% 9: current scope, remaining checks and references.
+\input{project_summary_sections/09_scope}
+\input{project_summary_sections/10_references}
+\end{document}

@@ -10,8 +10,8 @@ import fdtd_3d
 from plot_fields import save_sphere_samples
 
 RADIUS = None       # None: preview automatically encloses the source and dielectric.
-N_THETA =32       # Latitude rings, excluding the poles.
-N_PHI =32         # Samples per ring; no additional pole samples.
+N_THETA =48       # Latitude rings, excluding the poles.
+N_PHI =48         # Samples per ring; no additional pole samples.
 
 
 def sphere_points(physical_bounds, radius=None, n_theta=16, n_phi=32):

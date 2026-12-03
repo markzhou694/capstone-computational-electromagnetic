@@ -1,0 +1,72 @@
+\section{Sphere extraction}\label{sec:surface}
+\subsection{Sphere placement and field interpolation}
+
+We center the sampling sphere at the source center $\mathbf c$.
+Let $r_{\rm enc}$ be the larger of the source radius and the distance
+from $\mathbf c$ to the outermost Yee sample with material contrast,
+with the latter padded by one cell diagonal. Let $d_{\rm PML}$ be
+the distance from $\mathbf c$ to the nearest inner face of the PML.
+On a cubic grid with spacing $h$, we choose $R$ halfway between
+\[
+R_{\min}=r_{\rm enc}+\sqrt{3}\,h,
+\qquad
+R_{\max}=d_{\rm PML}-\sqrt{3}\,h,
+\]
+provided $R_{\min}<R_{\max}$. If a validation point is used, its
+distance from $\mathbf c$ also caps $R_{\max}$. The extra clearance
+keeps the interpolation samples in the homogeneous background.
+
+We sample the sphere on $N_\theta$ polar rings except the poles, with $N_\phi$
+equally spaced points on each ring:
+\[
+\theta_m=\frac{(m+\tfrac12)\pi}{N_\theta},
+\quad m=0,\ldots,N_\theta-1,
+\qquad
+\varphi_n=\frac{2\pi n}{N_\phi},
+\quad n=0,\ldots,N_\phi-1.
+\]
+Each pair $(\theta_m,\varphi_n)$ defines one point on the sphere.\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.4\linewidth]{project_summary_sections/sphere_samples.pdf}
+    \caption{Sphere sampling points (blue), dielectric sphere (green),
+    and source support (orange) in the PML-free region.}
+    \label{fig:sphere-samples}
+\end{figure}
+For a sphere point $\y=(x,y,z)$, we interpolate each component $F
+\in\{E_x , E_y ,E_z ,H_x,H_y,H_z\}$
+on its own Yee grid $\mathbf q^F_{ijk}=(x_i^F,y_j^F,z_k^F)$. For example,
+\[
+\mathbf q^{E_x}_{ijk}=(x_{i+1/2},y_j,z_k),\qquad
+\mathbf q^{H_x}_{ijk}=(x_i,y_{j+1/2},z_{k+1/2}).
+\]
+For each $F$, choose $(i,j,k)$ so that
+\[
+x_i^F\le x\le x_{i+1}^F,\qquad
+y_j^F\le y\le y_{j+1}^F,\qquad
+z_k^F\le z\le z_{k+1}^F.
+\]
+Set relative coordinate $(u_F,v_F,w_F)=(\y-\mathbf q^F_{ijk})/h$. Along each axis, the
+smaller and larger coordinates get weights $\ell_0(s)=1-s$ and
+$\ell_1(s)=s$, respectively. The eight-point interpolation is
+\begin{equation}
+F(\y)\approx
+\sum_{a,b,c\in\{0,1\}}
+\ell_a(u_F)\ell_b(v_F)\ell_c(w_F)\,
+F\!\left(\mathbf q^F_{i+a,j+b,k+c}\right).
+\end{equation}For smooth fields, this interpolation from exact grid values is second-order accurate in space.
+\subsection{Extract Tangential fields}
+
+At each sampling point $\y$, we split the interpolated fields into
+normal and tangential components. The outward unit normal is
+\[
+\n(\y)=\frac{\y-\mathbf c}{R}.
+\]
+Subtracting the normal components gives
+\begin{equation}
+\E_t=\E-(\n\cdot\E)\n,
+\qquad
+\Hf_t=\Hf-(\n\cdot\Hf)\n.
+\end{equation}
+The tangential fields determine the equivalent surface currents used
+in the exterior reconstruction. We retain the full fields on the
+sphere because the reconstruction also uses their normal components.

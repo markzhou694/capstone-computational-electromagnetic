@@ -1,0 +1,46 @@
+{
+  "created": "2026-11-28T23:45:35.505939-05:00",
+  "sources": [
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/convergence.csv",
+      "snapshot": "data/nonuniform_convergence.csv",
+      "sha256": "4b4afce1637c7c7916bf8ea6680cf036b100ce3f08a71b6b227ca2379ee386a7"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/sphere_difference.pdf",
+      "snapshot": "nonuniform_sphere_difference.pdf",
+      "sha256": "2c45cc578f517cae73eb9aeadbf6b3fd9bec3012b470af362508d7edb180f6d4"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/fdtd_3d_snapshot.py.txt",
+      "snapshot": "data/nonuniform_fdtd_3d_snapshot.py.txt",
+      "sha256": "8542ff7dbbcef1e837b1e4681183d59fe2cdbc6e1b0239976393f8d70e5c20fa"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/freq_snapshot.py.txt",
+      "snapshot": "data/nonuniform_freq_snapshot.py.txt",
+      "sha256": "1bd70302628a5787636b0f8285cd64cb838d8556b141c7e7fa7b2dabecb85e5f"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/field_extraction_snapshot.py.txt",
+      "snapshot": "data/nonuniform_field_extraction_snapshot.py.txt",
+      "sha256": "a6e21d6d5be9b275a10fd3b4c5311155568200faaa7f64e7b17b16d364c5f4f3"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/sphere_136x136x136.npz",
+      "snapshot": null,
+      "sha256": "bbfe1972b55532e3d717c9b80f16677d460afface7c515644f1956ae7bef3054"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/sphere_204x204x204.npz",
+      "snapshot": null,
+      "sha256": "42a0bb7842af17ad3eca5c802a9e5af47ecdafcb3be7f7ee5715bd8ec8c696d2"
+    },
+    {
+      "path": "src/outputs/nonuniform_sphere_convergence/sphere_306x306x306.npz",
+      "snapshot": null,
+      "sha256": "96cb1d63a456768c37eb0ea9a8d3ffa5efa78bdc08035263d5646968335c45b2"
+    }
+  ],
+  "note": "Summary and figure snapshot only; large field archives remain in the original outputs directory. No new FDTD run."
+}

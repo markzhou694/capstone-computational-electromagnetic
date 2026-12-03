@@ -1,6 +1,23 @@
 # Shared project status
 
-Last reviewed: **2026-11-29**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+Last reviewed: **2026-12-03**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+
+## Latest code and report publication (2026-12-03)
+
+Xiaodi authorized publication of the latest saved files. The editable report
+is in `docs/PROJECT_SUMMARY.tex`, with sections, figures, and supporting CSVs
+in `docs/project_summary_sections/` and `docs/project_summary_assets/`.
+It includes the completed 128/208/288-cell dipole comparison with 128 by 128
+sphere samples and nine observation directions.
+
+The current dipole script uses 128/256/384 cells and 128 by 128 sphere samples.
+That separate run is active and its final convergence results are pending.
+The default direction plot includes all observers, uses N on its horizontal
+axis, and labels normalized direction coordinates.
+
+Also included are the 3D Gaussian-material comparison script, clearer
+nonuniform sphere plot parameters, and the corresponding regression tests.
+The active simulation is left running during Git publication.
 
 ## Nonuniform sampling-sphere comparison (2026-12-03)
 
