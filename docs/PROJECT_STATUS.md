@@ -4,7 +4,8 @@ Last reviewed: **2026-12-03**. Humans: **Xiaodi Zhou and Guanlin Wang**.
 
 ## Latest code and report publication (2026-12-03)
 
-Xiaodi authorized publication of the latest saved files. The editable report
+The latest saved code and report were published in commit a15593c under
+Xiaodi's explicit authorization. The editable report
 is in `docs/PROJECT_SUMMARY.tex`, with sections, figures, and supporting CSVs
 in `docs/project_summary_sections/` and `docs/project_summary_assets/`.
 It includes the completed 128/208/288-cell dipole comparison with 128 by 128

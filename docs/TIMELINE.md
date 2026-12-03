@@ -1383,3 +1383,8 @@ See COLLABORATION.md for the recording and correction procedure.
 - Fetched origin and confirmed local and remote main agree before committing. Reviewed diffs, syntax-checked seven changed Python files, checked newly included report file sizes and credential-like content, and compiled the active report successfully. Prior task entries record numerical regressions; no new production solve was launched for publication.
 - The editable report is published with its figures and CSV evidence. The stale locally exported report PDF is omitted. The running 128/256/384-cell sweep has no completed N384 output at this observation.
 - Publication-copy cleanup removed inherited trailing whitespace in the copied TeX sections only. The active report sources and running solver files were not rewritten for that cleanup.
+
+## 2026-12-03 | Verified publication and active simulation
+
+- GitHub accepted main update 2f7c2b2..a15593c, covering 59 changed files and the current editable report. The working tree was clean after that push.
+- Verified the same fdtd_dipole_check.py process, PID 20910, remains active after publication. Updated docs/PROJECT_STATUS.md to record the published code/report snapshot.
