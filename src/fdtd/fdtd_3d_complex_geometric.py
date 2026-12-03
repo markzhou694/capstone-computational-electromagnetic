@@ -90,7 +90,8 @@ def main(output_dir=OUTPUT_DIR):
     output_dir.mkdir(parents=True, exist_ok=True)
     geometry = save_dielectric_geometry(mesh.vertices, mesh.faces, physical_bounds,
                                        fdtd_3d.CUSTOM_CENTER, fdtd_3d.CUSTOM_RADIUS,
-                                       output_dir / "bunny_geometry.png")
+                                       output_dir / "bunny_geometry.png",
+                                       material_note=rf"$\varepsilon(\mathbf{{x}})={BUNNY_EPSILON:g}$ inside bunny; $1$ outside")
     print(f"Bunny bounds: {mesh.bounds.tolist()}; epsilon={BUNNY_EPSILON:g}")
     print(f"Geometry: {geometry}")
     frames = {"E": [], "H": []}

@@ -1,24 +1,31 @@
 """Validate Yee FDTD -> sphere E/H -> retarded integral against exact fields.
 
-Run this file once for one FDTD grid. All settings are below; normalized units.
+Run this file to compare far-field errors across grids and observation directions.
 The benchmark is a point electric dipole in a homogeneous unbounded medium.
 It uses the existing solver, spatial interpolation and retarded integral.
 Finite-grid source deposition and PML error are INCLUDED in this comparison.
 The separate analytic_dipole_check.py still tests integration alone.
+POINT is an in-box direct probe; FAR_POINT is an exterior exact-field check.
+The script runs a far-field grid refinement by default. run_check() provides the near check.
 """
 
 from importlib import import_module
 from pathlib import Path
 import numpy as np
+import fdtd_3d
+import freq
 from analytic_dipole_check import dipole_moment, dipole_fields
+from figure_style import sphere_sampling_label
 from field_extraction import trilinear
 from run_metrics import timed_solve
-from plot_fields import save_dipole_comparison, save_reconstruction_error, save_fdtd_dipole_error
+from plot_fields import save_dipole_comparison, save_reconstruction_error
 
 
 # ===== 1. Editable parameters =====
-GRID_N =120                  # FDTD cells PER AXIS: GRID_N**3 cells in total.
-BOX_HALF_WIDTH = 1.0         # Computational box [-A,A]**3; h = 2*A/GRID_N.
+GRID_N = None                # None: shared spectral/phase grid plan; integer: explicit convergence-test override.
+INITIAL_N = 24               # Minimum/initial sampling grid for the planner.
+PHASE_TOL_DEG = None         # None reads freq.PHASE_TOL_DEG; or set e.g. 1.0 here.
+BOX_HALF_WIDTH = 1.0         # Computational box [-A,A]**3; h = 2*A/N_selected.
 CFL = 0.7                   # dt <= CFL*h/(c*sqrt(3)); final time is reached exactly.
 PML_LENGTH = 0.4             # Thickness inside each wall; rounded up to whole cells.
 PML_ORDER = 3
@@ -30,9 +37,52 @@ P0 = (1.0, -1.0, 1.0)       # Peak dipole moment vector, NOT current density.
 PULSE_DURATION = 1.0
 RADIUS = 0.325               # Sphere centered on the dipole.
 POINT = (0.45, 0.10, 0.05)  # Outside sphere, inside physical box for the direct probe.
-N_THETA = 256               # Sphere integration counts; independent of GRID_N.
-N_PHI =256
-T_END = 2.5
+FAR_POINT = (100.0, 100.0, 100.0)  # Exact-field validation outside the FDTD box; no direct probe.
+# Additional observation directions, at the same distance from CENTER as FAR_POINT.
+EXTRA_DIRECTIONS = ((2, 3, 1), (3, -2, 1))
+N_THETA = 1024              # Sphere integration counts; independent of GRID_N.
+N_PHI = 1024
+T_END = 1.5
+REFINEMENT_CELL_OFFSETS = (0, 80,  160)  # Added to the planned base count per axis.
+REFINEMENT_N_THETA, REFINEMENT_N_PHI = 48,48  # Fixed across the refinement sweep.
+TAIL_DELAY = 0.05  # Start measuring after the exact pulse ends plus this delay.
+
+
+def current_waveform(t):
+    """Current's temporal factor g(t)=p_dot(t) for a unit dipole moment.
+
+    For 0<t<T: g=(pi/T)*(sin(2*pi*t/T)-sin(4*pi*t/T)/2); else zero.
+    Use the benchmark current spectrum, not fdtd_3d.custom_current's spectrum.
+    """
+    return float(dipole_moment(t, (1., 0., 0.), PULSE_DURATION)[1][0])
+
+
+def configure_grid(half_width=BOX_HALF_WIDTH):
+    """Shared dispersion design with L=RADIUS (the FDTD propagation distance).
+
+    lambda=c_min/fmax, S=CFL*c_min/(sqrt(3)*c_max), phi in radians:
+    h_limit=lambda*sqrt(3*phi*lambda/(pi**3*(1-S**2)*RADIUS)).
+    Round N upward to an even number, keeping h=2*A/N <= h_limit.
+    Propagation from sphere to FAR_POINT uses the Green kernel, not Yee steps;
+    its distance does not enter this FDTD dispersion estimate.
+    """
+    if (np.ndim(EPSILON) or np.ndim(MU) or
+            not np.isfinite([EPSILON, MU]).all() or min(EPSILON, MU) <= 0):
+        raise ValueError('Exact dipole validation requires uniform positive scalar epsilon and mu.')
+    settings = dict(bounds=[(-half_width, half_width)]*3, cells=(INITIAL_N,)*3,
+                    epsilon=EPSILON, mu=MU, cfl=CFL, end_time=T_END, pml_cells=1)
+    print('Dipole grid: FFT of p_dot(t); phase distance L=RADIUS.', flush=True)
+    plan = fdtd_3d.configure_grid(
+        settings, waveform_function=current_waveform, pulse_duration=PULSE_DURATION,
+        phase_tol_deg=PHASE_TOL_DEG, propagation_distance=RADIUS,
+        pml_length=PML_LENGTH, apply=False)
+    count = 2*((int(plan['cells'][0])+1)//2)
+    plan.update(cells=(count,)*3, spacing=2*half_width/count,
+                pml_cells=fdtd_3d.pml_length_to_cells(PML_LENGTH, settings['bounds'], (count,)*3),
+                energy_fraction=freq.ENERGY_FRACTION)
+    print(f"Final even grid: cells={plan['cells']}; h={plan['spacing']:.8g}; "
+          f"PML cells={plan['pml_cells']}", flush=True)
+    return plan
 
 
 def exact_fields(points, times):
@@ -68,7 +118,7 @@ def dipole_current(x, y, z, time, h, dt, *, center=None, p0=None, duration=None)
 
 
 def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
-                n_theta=N_THETA, n_phi=N_PHI, time_steps=None):
+                n_theta=N_THETA, n_phi=N_PHI, time_steps=None, *, record_probe=True):
     """Run the actual solver; return sphere histories, probe and surface norms.
 
     Only the sphere/probe histories are retained, not full 3D time histories.
@@ -76,7 +126,12 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     own Yee positions. Exact fields are used ONLY for comparison, never to
     supply the numerical sphere values or overwrite evolved fields.
     time_steps can fix identical times when moving walls at fixed spacing.
+    grid_n=None selects the shared phase-based grid; an integer is an explicit
+    override for convergence studies. Saved grid_config_* records the plan.
     """
+    plan = configure_grid(half_width) if grid_n is None else None
+    if plan is not None:
+        grid_n = plan['cells'][0]
     if not isinstance(grid_n, (int, np.integer)) or grid_n < 4:
         raise ValueError("GRID_N must be an integer >= 4.")
     if not np.isfinite([half_width, EPSILON, MU, PML_LENGTH, PULSE_DURATION, RADIUS, T_END]).all() or min(
@@ -93,10 +148,11 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     # The deposited source and the interpolation stencil each extend at most one cell diagonal.
     if RADIUS <= 2*np.sqrt(3)*h or np.max(np.abs(center))+RADIUS+np.sqrt(3)*h >= b:
         raise ValueError("Refine grid or enlarge box: sphere/stencils need clearance from source and PML.")
-    if np.linalg.norm(point-center) <= RADIUS or np.max(np.abs(point))+h >= b:
-        raise ValueError("POINT must be outside sphere and more than one cell inside PML.")
-    if T_END < PULSE_DURATION+(np.linalg.norm(point-center)+2*RADIUS)/c:
-        raise ValueError("Increase T_END to cover all delayed sphere contributions.")
+    if record_probe:
+        if np.linalg.norm(point-center) <= RADIUS or np.max(np.abs(point))+h >= b:
+            raise ValueError("POINT must be outside sphere and more than one cell inside PML.")
+        if T_END < PULSE_DURATION+(np.linalg.norm(point-center)+2*RADIUS)/c:
+            raise ValueError("Increase T_END to cover all delayed sphere contributions.")
     if time_steps is None:
         time_steps = int(np.ceil(T_END/(CFL*h/(c*np.sqrt(3)))))
     if not isinstance(time_steps, (int, np.integer)) or time_steps < 2:
@@ -111,13 +167,14 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     points = center+RADIUS*normals
     edges = np.linspace(0, np.pi, n_theta+1)
     weights = np.repeat(RADIUS**2*(2*np.pi/n_phi)*(np.cos(edges[:-1])-np.cos(edges[1:])), n_phi)
-    sample_points = np.vstack((points, point))
+    sample_points = np.vstack((points, point)) if record_probe else points
     nodes = np.linspace(-half_width, half_width, grid_n+1)
     centers = (nodes[:-1]+nodes[1:])/2
     e_axes = ((centers, nodes, nodes), (nodes, centers, nodes), (nodes, nodes, centers))
     h_axes = ((nodes, centers, centers), (centers, nodes, centers), (centers, centers, nodes))
     surface = dict(center=center, radius=RADIUS, points=points, normals=normals,
                    weights=weights, epsilon=EPSILON, mu=MU,
+                   n_theta=n_theta, n_phi=n_phi,
                    times=[], electric=[], magnetic=[], probe_electric=[], probe_magnetic=[],
                    surface_absolute_E=[], surface_absolute_H=[],
                    surface_reference_norm_E=[], surface_reference_norm_H=[])
@@ -130,9 +187,10 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
                 ("magnetic", "H", magnetic, h_axes, exact_H[0])):
             sampled = np.column_stack([trilinear(field, axis, sample_points)
                                        for field, axis in zip(fields, axes)])
-            values = sampled[:-1]
+            values = sampled[:-1] if record_probe else sampled
             surface[key].append(values)
-            surface["probe_"+key].append(sampled[-1])
+            if record_probe:
+                surface["probe_"+key].append(sampled[-1])
             # Surface L2: sqrt(sum_q w_q * sum_xyz |F_fdtd-F_exact|**2).
             difference = np.sqrt(np.sum(weights[:, None]*(values-exact)**2))
             norm = np.sqrt(np.sum(weights[:, None]*exact**2))
@@ -155,11 +213,13 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     surface.update(grid_n=grid_n, half_width=half_width, h=h, dt=result["dt"],
                    steps=result["steps"], pml_cells=pml_cells, pml_length=pml_cells*h,
                    wall_seconds=result["performance"]["wall_seconds"])
+    if plan is not None:
+        surface.update({'grid_config_'+key: value for key, value in plan.items()})
     return surface  # Full-grid final E/H can now be released.
 
 
 def run_check(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
-              n_theta=N_THETA, n_phi=N_PHI, time_steps=None):
+              n_theta=N_THETA, n_phi=N_PHI, time_steps=None, *, surface=None):
     """Return exact/probe/reconstructed point fields and all three error curves.
 
     Each test uses D(t)=|F_num-F_exact| and A(t)=|F_exact| at the same time.
@@ -169,7 +229,8 @@ def run_check(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     Includes source deposition, FDTD, E/H interpolation and PML errors;
     reconstruction additionally includes quadrature and delay/derivative errors.
     """
-    surface = record_fdtd(grid_n, half_width, n_theta, n_phi, time_steps)
+    if surface is None:
+        surface = record_fdtd(grid_n, half_width, n_theta, n_phi, time_steps)
     near_to_far = import_module("near-to-far-field")
     result = near_to_far.reconstruct_fields(surface, POINT, times=surface["times"])
     exact_E, exact_H = exact_fields([POINT], surface["times"])
@@ -192,30 +253,214 @@ def run_check(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     for key in ("grid_n", "half_width", "h", "dt", "steps", "pml_cells", "pml_length", "wall_seconds"):
         result[key] = surface[key]
     result.update(center=np.asarray(CENTER), radius=RADIUS, moment=np.asarray(P0),
-                  pulse_duration=PULSE_DURATION, n_theta=n_theta, n_phi=n_phi,
+                  pulse_duration=PULSE_DURATION,
                   pml_order=PML_ORDER, pml_reflection=PML_REFLECTION, cfl=CFL)
+    result.update({key: surface[key] for key in ("n_theta", "n_phi") if key in surface})
+    result.update({key: value for key, value in surface.items() if key.startswith('grid_config_')})
+    return result
+
+
+def check_far_field(surface, point=FAR_POINT):
+    """Compare reconstructed and exact fields far outside the small FDTD box.
+
+    Shift output times by (|point-center|-R)/c, the sphere travel-time bound. Thus every requested retarded
+    time is <= the final recorded sphere time; negative times have zero field.
+    Require the window to contain the entire exact dipole pulse [r/c,r/c+Ts].
+    No far-zone approximation: compare the full dipole E/H including near terms.
+    """
+    point = np.asarray(point, dtype=float)
+    c = 1/np.sqrt(float(surface['epsilon'])*float(surface['mu']))
+    distance = np.linalg.norm(point-np.asarray(CENTER))
+    delay = (np.linalg.norm(point-surface['center'])-float(surface['radius']))/c
+    times = surface['times'] + delay
+    if times[0] > distance/c or times[-1] < distance/c + PULSE_DURATION:
+        raise ValueError('Increase T_END: far-field window must cover the full exact pulse.')
+    result = import_module('near-to-far-field').reconstruct_fields(surface, point, times=times)
+    exact_E, exact_H = exact_fields([point], times)
+    for key, label, exact in (('electric','E',exact_E[:,0]), ('magnetic','H',exact_H[:,0])):
+        result['reference_'+key] = exact
+        norm = np.linalg.norm(exact, axis=1)
+        error = np.linalg.norm(result[key]-exact, axis=1)
+        result['absolute_'+label] = error
+        result['reference_norm_'+label] = norm
+        result['peak_normalized_'+label] = error/norm.max() if norm.max()>0 else np.full_like(error,np.nan)
+        intervals = np.diff(times)
+        denominator = np.sum(intervals*(norm[:-1]**2+norm[1:]**2)/2)
+        numerator = np.sum(intervals*(error[:-1]**2+error[1:]**2)/2)
+        result['relative_time_l2_'+label] = np.sqrt(numerator/denominator) if denominator>0 else np.nan
+    result.update(grid_n=surface['grid_n'], h=surface['h'], dt=surface['dt'],
+                  radius=surface['radius'], center=np.asarray(CENTER), moment=np.asarray(P0),
+                  pulse_duration=PULSE_DURATION, distance=distance, time_shift=delay)
+    result.update({key: surface[key] for key in ("n_theta", "n_phi") if key in surface})
+    result.update({key: value for key, value in surface.items() if key.startswith('grid_config_')})
+    print(f'Far point={point}; distance/R={distance/surface["radius"]:.3f}; '
+          f'observation window=[{times[0]:.6g}, {times[-1]:.6g}]', flush=True)
     return result
 
 
 def main(output_dir=None):
-    """Run ONE FDTD simulation, reconstruct, print errors and save plots/data."""
-    result = run_check(GRID_N, BOX_HALF_WIDTH, N_THETA, N_PHI)
+    """Compare the reconstructed far field with exact dipole fields."""
+    surface = record_fdtd(GRID_N, BOX_HALF_WIDTH, N_THETA, N_PHI, record_probe=False)
+    far = check_far_field(surface, FAR_POINT)
+    far_dir = (Path(__file__).resolve().parents[1] / "outputs" / "fdtd_dipole" / "far_field"
+               if output_dir is None else Path(output_dir))
+    far_dir.mkdir(parents=True, exist_ok=True)
+    np.savez(far_dir/'far_field_validation.npz', **far)
+    print(f"Far reconstruction vs exact: E={far['relative_time_l2_E']:.6%}, "
+          f"H={far['relative_time_l2_H']:.6%}")
+    print(save_dipole_comparison(far, far_dir))
+    print(save_reconstruction_error(far, far_dir, reference_label='Exact'))
+    return far
+
+
+def medium_label(result):
+    epsilon, mu = float(result["epsilon"]), float(result["mu"])
+    if epsilon == mu:
+        return rf"$\varepsilon=\mu={epsilon:g}$ on $\mathbb{{R}}^3$"
+    return rf"$\varepsilon={epsilon:g},\ \mu={mu:g}$ on $\mathbb{{R}}^3$"
+
+
+def plot_refinement(results, output_dir):
+    """Plot saved refinement results with separate scales for the pulse and the residual tail."""
+    import matplotlib.pyplot as plt
+    from figure_style import COLORS, SCIENTIFIC_STYLE, save_figure
+
+    first = results[0]
+    pulse_end = float(first["pulse_duration"])
+    sampling = [sphere_sampling_label(result, show_total=False) for result in results]
+    common_sampling = all(label == sampling[0] for label in sampling)
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        fig, axes = plt.subplots(2, 2, figsize=(9, 5.4), sharex="row",
+                                 sharey="row", layout="constrained")
+        for i, result in enumerate(results):
+            arrival = result["distance"] * np.sqrt(result["epsilon"] * result["mu"])
+            time = result["times"] - arrival
+            tail = time >= pulse_end + TAIL_DELAY
+            legend_label = rf"$N={int(result['grid_n'])}$"
+            if not common_sampling:
+                legend_label += " | " + (sampling[i] or "Sphere sampling unavailable")
+            for column, field in enumerate(("E", "H")):
+                error = 100 * result["peak_normalized_" + field]
+                style = dict(color=COLORS[i % len(COLORS)],
+                             linestyle=("-", "--", ":")[i % 3],
+                             label=legend_label)
+                pulse = (time >= -0.05) & (time <= pulse_end + 0.05)
+                axes[0, column].plot(time[pulse], error[pulse], **style)
+                axes[1, column].plot(time[tail] - pulse_end, error[tail], **style)
+        for column, field in enumerate(("E", "H")):
+            overview, tail_ax = axes[:, column]
+            overview.axvline(pulse_end, color="gray", lw=.8, label="Exact pulse ends")
+            overview.set(title=rf"$\mathbf{{{field}}}$", xlabel="Time since arrival", ylim=(0, None))
+            tail_ax.set(xlabel="Time after pulse", ylim=(0, None), xlim=(TAIL_DELAY, None))
+            for ax in (overview, tail_ax):
+                ax.grid(axis="y")
+        axes[0, 0].set_ylabel("Pulse error (%)")
+        axes[1, 0].set_ylabel("Residual amplitude (%)")
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="outside lower center", ncol=4 if common_sampling else 2)
+        point = ",".join(f"{value:g}" for value in first["point"])
+        details = [rf"$\mathbf{{x}}_{{\rm obs}}=({point})$", medium_label(first)]
+        if common_sampling and sampling[0]:
+            details.append(sampling[0])
+        fig.suptitle("Reconstruction error during and after the pulse\n" + "    ".join(details))
+        paths = save_figure(fig, Path(output_dir) / "refinement.pdf", show_material=False)
+        plt.close(fig)
+    return paths
+
+
+def plot_direction_errors(results_by_point, directions, output_dir):
+    """Plot relative time-L2 errors against cells per axis at a fixed distance."""
+    import matplotlib.pyplot as plt
+    from figure_style import COLORS, SCIENTIFIC_STYLE, save_figure
+
+    first = results_by_point[0][0]
+    with plt.rc_context(SCIENTIFIC_STYLE):
+        fig, axes = plt.subplots(1, 2, figsize=(8, 3.8), sharey=True,
+                                 layout="constrained")
+        for i, (direction, results) in enumerate(zip(directions, results_by_point)):
+            counts = [result["grid_n"] for result in results]
+            label = "(" + ", ".join(f"{v:g}" for v in direction) + ")"
+            for ax, field in zip(axes, ("E", "H")):
+                errors = [100 * result["relative_time_l2_" + field] for result in results]
+                ax.plot(counts, errors, color=COLORS[i % len(COLORS)],
+                        marker=("o", "s", "^")[i % 3], linestyle=("-", "--", ":")[i % 3],
+                        markerfacecolor="none", label=label)
+        for ax, field in zip(axes, ("E", "H")):
+            ax.set(title=rf"$\mathbf{{{field}}}$", xlabel=r"Cells per axis $N$",
+                   xticks=counts, ylim=(0, None))
+            ax.grid(axis="y")
+        axes[0].set_ylabel(r"Relative time-$L^2$ error (%)")
+        fig.legend(*axes[0].get_legend_handles_labels(), loc="outside lower center",
+                   ncol=len(directions), title="Observation direction")
+        details = [medium_label(first), sphere_sampling_label(first, show_total=False)]
+        fig.suptitle("Far-field convergence along three observation directions\n"
+                     + "    ".join(filter(None, details)), fontsize=13)
+        paths = save_figure(fig, output_dir / "direction_errors.pdf", show_material=False)
+        plt.close(fig)
+    return paths
+
+
+def run_refinement(output_dir=None):
+    """Compare the far reconstruction on grids starting at the planned N."""
+    base_count = configure_grid(BOX_HALF_WIDTH)["cells"][0] if GRID_N is None else GRID_N
+    counts = [base_count + offset for offset in REFINEMENT_CELL_OFFSETS]
     if output_dir is None:
-        output_dir = Path(__file__).resolve().parents[1] / "outputs" / "fdtd_dipole"
+        output_dir = Path(__file__).resolve().parents[1] / "outputs/fdtd_dipole/far_grid_refinement"
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    path = output_dir/"fdtd_dipole_validation.npz"
-    np.savez(path, **result)
-    print("Relative time-L2 error against EXACT fields:")
-    for prefix, label in (("surface_", "FDTD surface"), ("probe_", "FDTD probe"), ("", "Reconstructed")):
-        print(f"{label}: E={result[prefix+'relative_time_l2_E']:.6%}, "
-              f"H={result[prefix+'relative_time_l2_H']:.6%}")
-    print(save_fdtd_dipole_error(result, output_dir))
-    print(save_dipole_comparison(result, output_dir))
-    print(save_reconstruction_error(result, output_dir, reference_label="Exact"))
-    print(path)
-    return result
+    rows = []
+    center = np.asarray(CENTER, dtype=float)
+    primary = np.asarray(FAR_POINT, dtype=float)
+    offset = primary - center
+    distance = np.linalg.norm(offset)
+    if not np.isfinite(distance) or distance <= RADIUS:
+        raise ValueError("FAR_POINT must be finite and outside the sampling sphere.")
+    points = [primary]
+    directions = [offset / np.max(np.abs(offset))]
+    for direction in EXTRA_DIRECTIONS:
+        direction = np.asarray(direction, dtype=float)
+        length = np.linalg.norm(direction)
+        if direction.shape != (3,) or not np.isfinite(length) or length == 0:
+            raise ValueError("Each observation direction must be a finite nonzero 3-vector.")
+        points.append(center + distance * direction / length)
+        directions.append(direction)
+
+    results_by_point = [[] for _ in points]
+    direction_rows = []
+    for count in counts:
+        surface = record_fdtd(count, BOX_HALF_WIDTH, REFINEMENT_N_THETA,
+                              REFINEMENT_N_PHI, record_probe=False)
+        pml_length = surface["pml_length"]
+        for point, history in zip(points, results_by_point):
+            result = check_far_field(surface, point)
+            history.append(result)
+            print(f"N={count}, relative time-L2: E={result['relative_time_l2_E']:.4%}, "
+                  f"H={result['relative_time_l2_H']:.4%}", flush=True)
+            direction_rows.append([count, result["h"], *point,
+                                   result["relative_time_l2_E"], result["relative_time_l2_H"]])
+        del surface
+        # Keep the original waveform files and tail analysis at FAR_POINT.
+        result = results_by_point[0][-1]
+        np.savez(output_dir / f"N{count}.npz", **result, pml_length=pml_length)
+        arrival = result["distance"] * np.sqrt(result["epsilon"] * result["mu"])
+        time = result["times"] - arrival
+        tail = time >= PULSE_DURATION + TAIL_DELAY
+        if not np.any(tail):
+            raise ValueError("Increase T_END to cover the tail measurement window.")
+        row = [count, result["h"], result["dt"], pml_length]
+        for field in ("E", "H"):
+            error = result["peak_normalized_" + field]
+            row.extend((result["relative_time_l2_" + field], error[tail].max()))
+        rows.append(row)
+    plot_refinement(results_by_point[0], output_dir)
+    plot_direction_errors(results_by_point, directions, output_dir)
+    np.savetxt(output_dir / "direction_errors.csv", direction_rows, delimiter=",", comments="",
+               header="N,h,x,y,z,L2_E,L2_H")
+    np.savetxt(output_dir / "errors.csv", rows, delimiter=",", comments="",
+               header="N,h,dt,pml_length,L2_E,tail_peak_E,L2_H,tail_peak_H")
+    print(f"Saved grid refinement results to {output_dir}")
+    return rows
 
 
 if __name__ == "__main__":
-    main()
+    run_refinement()

@@ -19,18 +19,20 @@ from pathlib import Path
 import numpy as np
 import fdtd_3d
 import yee_solver
+from figure_style import COLORS, material_label, save_figure, scientific_plot
 from field_extraction import sphere_points, trilinear
-from plot_fields import save_sphere_samples, save_exterior_fields, save_reconstruction_error
+from plot_fields import save_exterior_fields, save_reconstruction_error
 from run_metrics import timed_solve, timed_call
 
 # Editable settings. Bounds, source, materials, PML length and T_END come from fdtd_3d.py.
-GRID_N = 160                     # FDTD cells per axis; None uses fdtd_3d.NX,NY,NZ.
-# The box size stays fixed. Increasing GRID_N makes the spacing smaller.
-RADIUS = None                    # None: midpoint between source and physical wall.
+# FDTD cells use fdtd_3d.AUTO_GRID and its shared spectral/phase grid selection.
+# With AUTO_GRID=False, use fdtd_3d.NX, NY, NZ directly.
+RADIUS = None                    # None: enclose sampled material contrasts and source, with a stencil collar.
 N_THETA = 256                     # Latitude rings; refine to check surface integration.
 N_PHI = 256                      # Longitudes per ring.
 OBSERVATION_POINT = (2.0, 5.0, 10.0)  # Must be strictly outside the integration sphere.
 VALIDATION_POINT = (0.45, 0.10, 0.05)  # Outside the sphere, inside the physical box.
+OUTPUT_DIR = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
 
 
 def sphere_quadrature(physical_bounds, radius=None, n_theta=16, n_phi=32):
@@ -48,6 +50,46 @@ def sphere_quadrature(physical_bounds, radius=None, n_theta=16, n_phi=32):
         np.cos(edges[:-1]) - np.cos(edges[1:]))
     sphere["weights"] = np.repeat(ring_weight, n_phi)
     return sphere
+
+
+def automatic_radius(settings, nodes, centers, physical_bounds, validation_point=None):
+    """Choose a source-centered sphere enclosing resolved epsilon/mu contrasts.
+
+    A cell diagonal pads the sampled material extent; another separates the
+    sphere's interpolation stencil from it. Keep a diagonal before the PML.
+    If supplied, the validation probe must remain outside the sphere.
+    Subgrid/unsampled objects still require an explicit geometry check.
+    """
+    center = np.asarray(fdtd_3d.CUSTOM_CENTER, dtype=float)
+    collar = np.linalg.norm([axis[1]-axis[0] for axis in nodes])
+    enclosed = float(fdtd_3d.CUSTOM_RADIUS)
+    for name, kind in (("epsilon", "E"), ("mu", "H")):
+        background = None
+        for component in range(3):
+            axes = [centers[d] if ((d == component) == (kind == "E")) else nodes[d]
+                    for d in range(3)]
+            xyz = np.meshgrid(*axes, indexing="ij", sparse=True)
+            values = yee_solver.sample_material(settings[name], [xyz], name)[0]
+            if background is None:
+                background = float(values.flat[0])
+            contrast = ~np.isclose(values, background, rtol=1e-12, atol=0)
+            if np.any(contrast):
+                radius_squared = sum((q-center[d])**2 for d, q in enumerate(xyz))
+                enclosed = max(enclosed, np.sqrt(radius_squared[contrast].max()) + collar)
+    wall = min(np.min(center-physical_bounds[:, 0]), np.min(physical_bounds[:, 1]-center))
+    lower, upper = enclosed + collar, wall - collar
+    if validation_point is not None:
+        probe = np.asarray(validation_point, dtype=float)
+        if probe.shape != (3,) or not np.isfinite(probe).all():
+            raise ValueError("validation_point must contain three finite coordinates.")
+        upper = min(upper, np.linalg.norm(probe-center))
+    if lower >= upper:
+        raise ValueError(f"No safe sphere: need {lower:.8g} < R < {upper:.8g}. "
+                         "Enlarge the physical box, move the validation probe outward, or refine the grid.")
+    radius = (lower + upper)/2
+    print(f"Auto sphere: allowed R=({lower:.8g}, {upper:.8g}); R={radius:.8g}; "
+          f"stencil collar={collar:.8g}", flush=True)
+    return radius
 
 
 def exterior_materials(settings, nodes, centers, sphere):
@@ -103,6 +145,8 @@ def record_surface(settings=None, radius=None, n_theta=16, n_phi=32, validation_
              for (low, high), n in zip(settings["bounds"], settings["cells"])]
     centers = [(q[:-1] + q[1:])/2 for q in nodes]
     physical_bounds = np.array([(q[pml_cells], q[-pml_cells-1]) for q in nodes])
+    if radius is None:
+        radius = automatic_radius(settings, nodes, centers, physical_bounds, validation_point)
     sphere = sphere_quadrature(physical_bounds, radius, n_theta, n_phi)
     epsilon, mu = exterior_materials(settings, nodes, centers, sphere)
     sample_points = sphere["points"]
@@ -139,11 +183,12 @@ def record_surface(settings=None, radius=None, n_theta=16, n_phi=32, validation_
                 probe.append(samples[-1])
 
     print(f"Grid: {settings['cells']}; recording to t={settings['end_time']:g}", flush=True)
-    print(f"Sphere: R={sphere['radius']:g}, {len(sphere['points'])} points; exterior epsilon={epsilon:g}, mu={mu:g}")
+    print(f"Sphere: R={sphere['radius']:g}, {len(sphere['points'])} points;interior epsilon={fdtd_3d.SPHERE_EPSILON}, mu={1}; exterior epsilon={epsilon:g}, mu={mu:g}")
     settings.update(frame_every=1, on_frame=record)
     result = timed_solve("Surface FDTD", **settings)
     sphere.update(times=np.array(times), electric=np.array(electric_history),
                   magnetic=np.array(magnetic_history), epsilon=epsilon, mu=mu,
+                  material_note=material_label(result) + rf"; exterior $\varepsilon_b={epsilon:g}$",
                   dt=result["dt"], cells=np.array(result["cells"]), spacing=result["spacing"])
     if validation_point is not None:
         sphere.update(validation_point=validation_point,
@@ -245,7 +290,7 @@ def reconstruct_fields(surface, point, times=None):
         E_out += weights[q]/(4*np.pi) * E_term
         H_out += weights[q]/(4*np.pi) * H_term
     return dict(times=times, electric=E_out, magnetic=H_out, point=point,
-                epsilon=epsilon, mu=mu)
+                epsilon=epsilon, mu=mu, material_note=material_label(surface))
 
 
 def validate_reconstruction(surface):
@@ -282,29 +327,140 @@ def validate_reconstruction(surface):
     return comparison
 
 
+@scientific_plot
+def show_the_sphere(output_dir=None):
+    """Draw the radius-selection rule in 3D with illustrative lengths."""
+    from itertools import product, combinations
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch, Rectangle
+    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
+
+    # The material ellipsoid's farthest point is its positive x tip.
+    r_src, r_mat, d_pml = 0.12, 0.43, 1.28
+    h = 0.11 / np.sqrt(3)
+    diagonal = np.sqrt(3)*h
+    r_enc = max(r_src, r_mat + diagonal)
+    r_min = r_enc + diagonal
+    pml_limit = d_pml - diagonal
+    probe_distance = 1.07  # Illustrate the case where the optional probe caps R.
+    r_max = min(pml_limit, probe_distance)
+    radius = (r_min + r_max)/2
+
+    blue, orange = COLORS[:2]
+    ink = "#404040"
+    wall = 1.50  # Half-width including the PML in this drawing.
+    fig = plt.figure(figsize=(11, 5.7), layout="constrained")
+    panels = fig.add_gridspec(1, 2, width_ratios=(1.12, 1))
+    geometry = fig.add_subplot(panels[0], projection="3d", proj_type="ortho",
+                               computed_zorder=False)
+    ruler = fig.add_subplot(panels[1])
+    try:
+        # Shaded rear slabs show the PML; the near slabs are open in this view.
+        pml_color = "#DCE3EB"
+        square = np.array([[-wall, -wall], [wall, -wall], [wall, wall], [-wall, wall]])
+        pml_faces = []
+        for axis in range(3):
+            rear = np.insert(square, axis, -wall, axis=1)
+            inner = rear.copy()
+            inner[:, axis] = -d_pml
+            pml_faces.append(inner)
+            for a, b in ((0, 1), (1, 2), (2, 3), (3, 0)):
+                pml_faces.append([rear[a], rear[b], inner[b], inner[a]])
+        geometry.add_collection3d(Poly3DCollection(pml_faces, facecolor=pml_color,
+                                                     edgecolor="none", alpha=.48, zorder=0))
+        for half_width, color in ((wall, "#A3ACB8"), (d_pml, ink)):
+            corners = np.array(list(product((-half_width, half_width), repeat=3)))
+            for a, b in combinations(corners, 2):
+                if np.count_nonzero(a != b) == 1:
+                    geometry.plot(*np.stack((a, b)).T, color=color, lw=.75, zorder=1)
+
+        theta, phi = np.meshgrid(np.linspace(0, np.pi, 49), np.linspace(0, 2*np.pi, 73))
+        unit_x, unit_y, unit_z = np.sin(theta)*np.cos(phi), np.sin(theta)*np.sin(phi), np.cos(theta)
+        material_color = "#EDB120"
+        material_center = .29
+        geometry.plot_surface(material_center+(r_mat-material_center)*unit_x,
+                              .16*unit_y, .16*unit_z, color=material_color,
+                              linewidth=0, alpha=.95, zorder=2)
+        geometry.plot_surface(r_src*unit_x, r_src*unit_y, r_src*unit_z,
+                              color=orange, linewidth=0, zorder=2)
+        for size, color, style, stride, width, opacity in (
+                (r_enc, ink, "--", 12, .65, .58), (radius, blue, "-", 6, .85, .82)):
+            geometry.plot_wireframe(size*unit_x, size*unit_y, size*unit_z,
+                                    rstride=stride, cstride=stride, color=color,
+                                    ls=style, linewidth=width, alpha=opacity, zorder=3)
+        geometry.text(0, 0, 0, r"$\mathbf{c}$", color="white", fontsize=9,
+                      ha="center", va="center", zorder=4)
+        geometry.set(xlim=(-wall, wall), ylim=(-wall, wall), zlim=(-wall, wall),
+                     title="Source, sampling sphere, and PML")
+        geometry.set_box_aspect((1, 1, 1), zoom=1.04)
+        geometry.view_init(elev=22, azim=67)
+        geometry.set_axis_off()
+        frame = Rectangle((0, 0), 1, 1, transform=geometry.transAxes, fill=False,
+                          edgecolor="#262626", lw=.8)
+        frame.set_in_layout(False)
+        fig.add_artist(frame)
+        geometry.legend(handles=[
+            Patch(facecolor=orange, label="Source support"),
+            Patch(facecolor=material_color, label="Material contrast"),
+            Patch(facecolor=pml_color, label="PML (cutaway)"),
+            Line2D([], [], color=ink, ls="--", label=r"Enclosure $r_{\rm enc}$"),
+            Line2D([], [], color=blue, label=r"Sampling sphere $R$"),
+        ], loc="upper center", bbox_to_anchor=(.5, 0), ncols=2)
+
+        ruler.set(xlim=(.34, 1.39), ylim=(0, 3.85), xticks=[], yticks=[],
+                  title="Distances from the source center")
+        ruler.text(.5, .93, r"$r_{\rm enc}=\max\{r_{\rm src},\,r_{\rm mat}+\delta\}$",
+                   transform=ruler.transAxes, ha="center")
+
+        # All bars use the same radial scale. End ticks mark the named radii.
+        def distance_bar(left, right, level, left_label, right_label):
+            ruler.hlines(level, left, right, color=ink, lw=1.15)
+            ruler.vlines([left, right], level-.06, level+.06, color=ink, lw=1.15)
+            ruler.text((left+right)/2, level+.12, r"$\delta$", ha="center")
+            ruler.text(left, level-.16, left_label, ha="center", va="top")
+            ruler.text(right, level-.16, right_label, ha="center", va="top")
+
+        ruler.text(.485, 3.10, "Material padding", ha="center", fontsize=10)
+        ruler.text(1.22, 3.10, "PML clearance", ha="center", fontsize=10)
+        distance_bar(r_mat, r_enc, 2.67, r"$r_{\rm mat}$", r"$r_{\rm enc}$")
+        distance_bar(pml_limit, d_pml, 2.67, r"$d_{\rm PML}-\delta$", r"$d_{\rm PML}$")
+        ruler.text(.60, 2.00, "Stencil clearance", ha="center", fontsize=10)
+        distance_bar(r_enc, r_min, 1.57, r"$r_{\rm enc}$", r"$R_{\min}$")
+
+        level = .78
+        ruler.hlines(level, r_min, r_max, color=blue, lw=2.1)
+        ruler.vlines([r_min, radius, r_max], level-.09, level+.09, color=blue, lw=1.65)
+        ruler.text(r_min, level-.16, r"$R_{\min}$", ha="center", va="top")
+        ruler.text(r_max, level-.16, r"$R_{\max}=d_{\rm probe}$", ha="center", va="top")
+        ruler.text(radius, level+.16, r"$R=(R_{\min}+R_{\max})/2$",
+                   ha="center", color=blue)
+        ruler.text(.5, -.08, r"$R_{\max}=\min\{d_{\rm PML}-\delta,\,d_{\rm probe}\}$"
+                   "  (when a probe is used)", transform=ruler.transAxes, ha="center", fontsize=10)
+        fig.suptitle(r"Choosing the sampling sphere radius  |  $\delta=\sqrt{3}\,h$")
+        directory = OUTPUT_DIR if output_dir is None else Path(output_dir)
+        path, _ = save_figure(fig, directory / "sphere_placement.png", show_material=False)
+    finally:
+        plt.close(fig)
+    return path
+
+
 def main(output_dir=None):
     """Run FDTD once; save exterior fields and a same-time probe validation."""
+    if fdtd_3d.AUTO_GRID:
+        # Select h and cell counts, update PML thickness, and print diagnostics.
+        fdtd_3d.configure_grid()
     settings = fdtd_3d.get_simulation_settings()
-    if GRID_N is not None:
-        if not isinstance(GRID_N, int) or GRID_N <= 0:
-            raise ValueError("GRID_N must be a positive integer or None.")
-        settings["cells"] = (GRID_N, GRID_N, GRID_N)
-        if settings["pml_cells"] > 0:
-            # Preserve the requested PML length when changing grid spacing.
-            settings["pml_cells"] = fdtd_3d.pml_length_to_cells(
-                fdtd_3d.PML_length, settings["bounds"], settings["cells"])
-    if output_dir is None:
-        output_dir = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
-    output_dir = Path(output_dir)
+    output_dir = OUTPUT_DIR if output_dir is None else Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     surface = record_surface(settings, radius=RADIUS, n_theta=N_THETA, n_phi=N_PHI,
                              validation_point=VALIDATION_POINT)
     np.savez(output_dir / "surface_history.npz", **surface)
+    sphere_figure = show_the_sphere(output_dir)
     exterior, seconds = timed_call("Retarded surface integral", reconstruct_fields,
                                    surface, OBSERVATION_POINT)
     np.savez(output_dir / "exterior_fields.npz", **exterior)
     figure = save_exterior_fields(exterior, output_dir)
-    save_sphere_samples(surface, output_dir)
     validation, seconds = timed_call("Probe reconstruction", validate_reconstruction, surface)
     np.savez(output_dir / "reconstruction_validation.npz", **validation)
     error_figure = save_reconstruction_error(validation, output_dir)
@@ -313,11 +469,23 @@ def main(output_dir=None):
         print(f"{label}: relative time-L2 error = {validation['relative_time_l2_' + label]:.3%}; "
               f"maximum peak-normalized error = {validation['peak_normalized_' + label].max():.3%}")
     print(f"Observation point: {exterior['point']}; t=[{exterior['times'][0]:.6g}, {exterior['times'][-1]:.6g}]")
-    print(f"Saved surface_history.npz, exterior_fields.npz and sphere_samples.png in {output_dir}")
+    print(f"Saved surface_history.npz and exterior_fields.npz in {output_dir}")
+    print(f"Saved sphere placement: {sphere_figure} and {sphere_figure.with_suffix('.pdf')}")
     print(f"Saved field plot: {figure}")
     print(f"Saved validation: {error_figure} and reconstruction_validation.npz")
     return surface, exterior
 
 
 if __name__ == "__main__":
-    main()
+    from argparse import ArgumentParser
+
+    parser = ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--show-sphere", action="store_true",
+                        help="Draw the sphere radius-selection schematic.")
+    args = parser.parse_args()
+    if args.show_sphere:
+        path = show_the_sphere()
+        print(path)
+        print(path.with_suffix(".pdf"))
+    else:
+        main()

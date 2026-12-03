@@ -115,7 +115,7 @@ def fdtd_with_pml(T, dt, on_frame=None):
         bounds=(fdtd_3d.X_RANGE, fdtd_3d.Y_RANGE, fdtd_3d.Z_RANGE),
         cells=(fdtd_3d.NX, fdtd_3d.NY, fdtd_3d.NZ),
         end_time=T, time_steps=steps, cfl=fdtd_3d.CFL,
-        epsilon=fdtd_3d.epsilon, mu=fdtd_3d.mu,
+        epsilon=fdtd_3d.get_simulation_settings()["epsilon"], mu=fdtd_3d.mu,
         on_frame=on_frame,
         current_density=fdtd_3d.custom_current,
         pml_cells=pml_cells,
@@ -238,9 +238,10 @@ def run_simulations(B, dt=None):
     N_ref = N + 2 * padding
     physical_bounds = np.array([[-b, b]] * 3)
     # Check BOTH grids: each solver must accept the same timestep.
-    c = max(material_speed_bound(bounds, cells, fdtd_3d.epsilon, fdtd_3d.mu, physical_bounds),
+    epsilon = fdtd_3d.get_simulation_settings()["epsilon"]
+    c = max(material_speed_bound(bounds, cells, epsilon, fdtd_3d.mu, physical_bounds),
             material_speed_bound([(-B_actual, B_actual)] * 3, (N_ref,) * 3,
-                                 fdtd_3d.epsilon, fdtd_3d.mu, physical_bounds))
+                                 epsilon, fdtd_3d.mu, physical_bounds))
     dt_limit = fdtd_3d.CFL * h / (c * sqrt(3))
     if dt is None:
         dt = dt_limit

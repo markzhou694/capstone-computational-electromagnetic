@@ -1032,3 +1032,273 @@ See COLLABORATION.md for the recording and correction procedure.
 - Files: docs/project_summary_sections/01_model.tex,10_references.tex; docs/PROJECT_SUMMARY.tex (page-break placement), docs/PROJECT_SUMMARY.pdf, docs/PROJECT_SUMMARY_LATEX.zip, docs/PROJECT_SUMMARY_README.md, docs/PROJECT_STATUS.md, docs/TIMELINE.md.
 - Section1.1 states normalized vacuum exterior, bounded epsilon contrast, mu=1, all four Maxwell equations and constitutive laws, zero initial fields and charge, compact spatial/causal temporal source, continuity, no-free-sheet interface conditions and their tangential/normal meaning, and causal outgoing whole-space formulation. Spatial profile uses lowercase bold f consistently with Section2 to avoid magnetic vector-potential F collision. Added material-model reference; removed obsolete empty subsections in this section only.
 - Verification: nine-page PDF compiled/rendered, updated model/interface/reference pages visually inspected; independent extracted ZIP compile matches PDF text and has no missing-character, reference or box warnings. No changed numerical values, solver edits, FDTD run or account upload. Other chapter prose remains for authors.
+
+## 2026-11-29 | near-to-far-shared-grid-selection
+
+- Actor/recorder: Codex for the requesting user; base main 91f4cfc. Local tree was clean before this change.
+- Updated src/fdtd/near-to-far-field.py: removed the fixed GRID_N=160 override. main() now calls fdtd_3d.configure_grid() when AUTO_GRID is enabled, before reading shared simulation settings. Existing grid diagnostics and PML cell sizing are retained. AUTO_GRID=False uses the configured NX/NY/NZ directly.
+- Verification: imported the module and checked both AUTO_GRID branches with mocked configuration and recording functions; call order and cell forwarding passed. Stopped before solving; no full FDTD experiment, numerical accuracy claim, or publication. Remote was not fetched for this local change.
+
+## 2026-11-29 | figure-permittivity-captions
+
+- Actor/recorder: Codex for requesting user; retained preceding near-to-far grid edits. Added saved-data-based epsilon captions through src/fdtd/figure_style.py and plot_fields.py, sphere_error_analysis.py, nonuniform_sphere_convergence.py; near-to-far histories/reconstructions now persist material_note. Updated fdtd_3d_complex_geometric.py geometry caption and src/scripts/refresh_presentation_figures.py uniform geometry metadata.
+- Uniform metadata displays its stored value; variable native Yee material arrays display sampled range (not a claim to reconstruct the full spatial function); near-to-far distinguishes the exterior coefficient. Missing legacy metadata is explicitly marked not recorded; source FFT states material is not applicable. No current-config substitution for historical experiments.
+- Regenerated 15 PNG/PDF pairs and the manifest under src/outputs/presentation from archived data, without FDTD solves. Raw field snapshots/GIFs are unavailable for regeneration; their captions apply on future export. Visually inspected regenerated convergence caption. compileall and git diff --check passed; metadata checks passed. Existing six nonuniform tests pass with their assumed refinement ratio explicitly set to 1.25; their unpatched mesh-count test fails against the pre-existing default 1.5. No default ratio change made.
+- Read/rendered O'Neil coauthored arXiv:2306.04473 (Figure 2) and arXiv:1810.07067 (Figures 2-4): observed compact white-background scientific plots, markers/line styles, convergence guides, and physical parameters in captions. These are paper observations, not personal preference claims. No publication or full report rebuild.
+
+## 2026-11-29 | safe-auto-radius-near-to-far
+
+- User reported homogeneous-exterior guard failure after automatic grid selection. Fixed src/fdtd/near-to-far-field.py auto radius to enclose actual sampled epsilon/mu contrasts and source, with a cell-diagonal extent padding and interpolation collar; upper bound respects PML and the validation probe. Explicit radii retain existing validation. Unresolved subgrid geometry remains outside the guarantee.
+- Reproduced old R=0.319117647 failure for 136^3 cells and 28 PML cells. New R=0.40714771 passes the full native-material exterior check (epsilon=mu=1) and record_surface preflight. An impossible probe at (0.2,0,0) is rejected before solving. Main production solve was intercepted, not run.
+- All 10 existing near-to-far tests passed, including small Yee and analytic dipole checks. No changes to source/material settings, grid selection, or prior plotting edits.
+
+## 2026-11-29 | latex-style-plot-typography
+
+- User requested LaTeX-style figure text. Updated shared figure_style.py to bundled STIX serif/MathText fonts, and mathematical labels in plot_fields.py, sphere_error_analysis.py, nonuniform_sphere_convergence.py, plus future exterior material captions in near-to-far-field.py. Formats legacy exterior-epsilon caption text without altering stored numeric values.
+- Re-exported 15 archived-data figure pairs under src/outputs/presentation. Inspected rendered exterior-field and convergence PDFs for layout and math labels. Export succeeded and diff whitespace check passed. No production FDTD run; unarchived animations adopt changes on next export. This is Matplotlib MathText, not an external LaTeX dependency.
+- Observed additional user/unknown changes in src/fdtd/fdtd_3d.py; left untouched. Existing grid/radius/metadata edits preserved.
+
+## 2026-11-29 | muted-figure-colors
+
+- User disliked figure colors. Updated figure_style.py to muted navy/burgundy/forest/charcoal; plot_fields.py now references shared COLORS rather than duplicated saturated colors. Sphere error sweeps use sequential Blues instead of viridis; line styles and markers remain.
+- Regenerated 15 archived-data PNG/PDF pairs in src/outputs/presentation, inspected exterior-field rendering, and passed git diff --check. No numerical data, source settings, or solver changes. Unarchived field animations adopt palette on their next export.
+
+## 2026-11-29 | far-point-dipole-verification
+
+- User requested a distant-point FDTD-sphere/integral/exact comparison. Extended src/fdtd/fdtd_dipole_check.py: FAR_POINT=(20,5,10), shared single sphere run for old near probe and new far reconstruction; shifted times by (distance-R)/c, checked full exact pulse coverage, explicit trapezoidal relative time-L2 errors, separate far_field outputs. Retains uniform medium, matched deposited point dipole, original grid/quadrature defaults. plot_fields.py now adds recorded grid N to these comparison titles.
+- Actual coarse experiments at N=48 and 64, sphere 32x64, epsilon=mu=1, R=.325, T_END=2.5, original box [-1,1]^3. Distance/R=70.501; output times [22.5879,25.0879]. E/H relative time-L2: N48 .02085721855/.02088422301; N64 .01262916380/.01263860257. Saved arrays, errors.csv and plots under src/outputs/fdtd_dipole/far_field_smoke. Errors decrease; not a complete convergence-order or PML-independence study. Default N120/256x256 production experiment not run.
+- Initial smoke exposed discrete-point versus continuous-sphere time-bound mismatch and removed NumPy trapz API; fixed with continuous bound and explicit trapezoidal sums before successful reruns. Visually checked N64 waveforms; compile and diff whitespace checks passed. Preserved unrelated material/user changes.
+
+## 2026-11-29 | dipole-shared-phase-grid-plan
+
+- User requires far-field dipole verification to use shared grid planning including phase tolerance. fdtd_dipole_check.py now defaults GRID_N=None, INITIAL_N=24, PHASE_TOL_DEG=None (reads freq at call time); configure_grid passes uniform benchmark materials and the actual p_dot waveform into fdtd_3d.configure_grid(apply=False), with L=RADIUS. Final count rounds upward to even and PML count is recomputed. Explicit integer grids remain available for convergence tests.
+- Grid diagnostics persist as grid_config_* in near/far result archives. Far observation distance is excluded from Yee dispersion design because the exterior propagation uses the retarded Green kernel.
+- Verified current 99%/1-degree settings select fmax=2.325, N=90, h=.02222222, PML18. Quarter tolerance selects N180 with half h_limit; verified even rounding, no fdtd_3d global mutation, and exact cells passed to the intercepted solve. All five existing dipole tests passed (small solver/convergence/PML checks). Default 90^3/256x256 production run not performed. Preserved other work.
+
+## 2026-11-30T01:11:15-05:00 | illustrate-existing-yee-ex-interpolation
+
+- Actor/recorder: Codex for Xiaodi; local branch main, starting commit 91f4cfc. User requested a diagram connected to the existing interpolation code.
+- Observed pre-existing changes in docs/PROJECT_STATUS.md, docs/TIMELINE.md, src/fdtd/fdtd_3d.py, fdtd_3d_complex_geometric.py, fdtd_dipole_check.py, figure_style.py, near-to-far-field.py, nonuniform_sphere_convergence.py, plot_fields.py, sphere_error_analysis.py, src/scripts/refresh_presentation_figures.py, and untracked src/scripts/plot_tangential_error.py. Some preceding entries document these paths, but current authorship is not independently established. Preserved all existing changes.
+- Added src/scripts/plot_yee_ex_interpolation.py; appended this record and a focused status item. Generated local src/outputs/yee_interpolation/yee_ex_interpolation.png, yee_ex_interpolation.svg, and interpolation_check.json.
+- Diagram uses illustrative h=1 coordinates and target (0.8,0.3,0.4). It shows four Ex samples at x=0.5 in one physical Yee cell, four at x=1.5 in its neighbor, and the same target in both views. It maps these planes to di=0/1, the component axes to field_extraction.py:102, and the x interpolation fraction to line 75. Physical cell boundaries remain visible.
+- Verification: called the existing field_extraction.trilinear without running a solver. Ex=x returns 0.8 at the target; a multiaffine field is reproduced at five probes with measured maximum absolute error 0; all eight weights sum to 1. Rendered and inspected the PNG. Targeted diff whitespace checks pass; the full-tree check reports existing trailing whitespace at src/fdtd/fdtd_dipole_check.py:41, left unchanged.
+- No solver, report mathematics, or saved simulation data changed. No FDTD run, publication, or remote refresh. The figure is a local illustration, not new convergence evidence.
+
+## 2026-11-30T01:35:44-05:00 | preview-direct-reconstruction-sphere
+
+- Actor/recorder: Codex for Xiaodi. Local main based on 91f4cfc. Existing local edits remain, including the untracked interpolation check and tangential-error scripts.
+- Files: src/fdtd/near-to-far-field.py, src/fdtd/plot_fields.py, docs/PROJECT_STATUS.md, docs/TIMELINE.md, and local src/outputs/near_to_far_field/sphere_samples.png and sphere_samples.pdf.
+- Added show_the_sphere() to normal reconstruction and a --show-sphere command to plot archived geometry. Reused the MATLAB palette and math fonts, drew solid panel frames, and moved grid, radius, sample count, and permittivity into the title. Dense spheres show a labeled subset.
+- Verified both in-memory and archive calls, including that plotting does not read archived field arrays. Exported and inspected the real 125-by-125-by-125 preview and checked PDF title text. All ten existing near-to-far tests passed. The geometry export did not rerun the production simulation. Remote verification was unavailable because the GitHub host did not resolve.
+
+## 2026-11-30T01:39:52-05:00 | illustrate-extraction-sphere-radius-selection
+
+- Actor/recorder: Codex for Xiaodi, local main based on 91f4cfc. User clarified that the figure should illustrate the radius selection paragraph. Supersedes the reconstruction preview described above.
+- Files: src/fdtd/near-to-far-field.py, docs/PROJECT_STATUS.md, docs/TIMELINE.md, and local src/outputs/near_to_far_field/sphere_placement.png and sphere_placement.pdf.
+- Replaced the point plot in show_the_sphere() with a cross-section and common-scale radial bars. Illustrative lengths show both cell-diagonal clearances, the optional probe cap, and the chosen midpoint. The shared point renderer remains available to other workflows.
+- Verified the command-line exports and inspected figure geometry and PDF labels. All ten near-to-far tests passed. The schematic does not use archived fields and does not change sphere selection or the solver.
+
+## 2026-11-30T01:41:34-05:00 | render-sphere-placement-in-three-dimensions
+
+- Actor/recorder: Codex for Xiaodi, local main based on 91f4cfc. The user asked for a 3D diagram of the radius-selection rule.
+- Files: src/fdtd/near-to-far-field.py, docs/PROJECT_STATUS.md, docs/TIMELINE.md, and regenerated local src/outputs/near_to_far_field/sphere_placement.png and sphere_placement.pdf.
+- Replaced the cross-section with an orthographic 3D view of the source volume, dielectric, enclosure, sampling sphere, and PML cutaway. Retained the radial ruler and used continuous geometry without sampling markers.
+- Verified export through --show-sphere and inspected the PNG. No changes to the numerical code or radius-selection parameters.
+
+## 2026-11-30T02:01:00-05:00 | label-dipole-sphere-sampling
+
+- Actor/recorder: Codex for Xiaodi, local main based on 91f4cfc. Preserved the existing dipole run configuration and outputs.
+- Files: src/fdtd/fdtd_dipole_check.py, src/fdtd/figure_style.py, src/fdtd/plot_fields.py, docs/TIMELINE.md, and regenerated local fdtd_dipole_error, dipole_fields, and reconstruction_error PNG/PDF pairs under src/outputs/fdtd_dipole/.
+- Record the actual angular counts at sphere extraction and propagate them to near and far results. Titles display both counts and the total. Refinement plots label each series separately if sampling differs. Legacy far archives lack these counts, so they were left intact.
+- Verified the three regenerated archived titles at 256-by-256, a new 24-cells-per-axis far check with 8-by-16 angular samples, and a mixed-count legend using illustrative data. All five existing tests pass when run with a test-only T_END=2.5 override. With the current T_END=1.5, three near-probe tests stop at their existing delayed-window guard. Targeted whitespace checks passed.
+
+## 2026-11-30T02:10:04-05:00 | simplify-cumulative-spectral-energy-figure
+
+- Actor/recorder: Codex for Xiaodi, local main based on 91f4cfc.
+- Updated src/fdtd/plot_fields.py and regenerated current_spectrum PNG/PDF pairs in src/outputs/ and src/outputs/presentation/current_source/. The energy figure now contains one panel with the target and cutoff lines. Removed the material footer from source spectrum figures.
+- Ran freq.py, verified the archived cutoff and cumulative curve against the archived spectrum, and confirmed that callers without energy data still receive the waveform and Fourier magnitude. Inspected the new PNG and PDF labels. The source, FFT, cutoff calculation, and frequency limits remain as configured.
+
+## 2026-11-30T02:11:16-05:00 | restore-waveform-and-spectrum-panels
+
+- Actor/recorder: Codex for Xiaodi, local main based on 91f4cfc. Corrects the preceding figure change after the user clarified that only the two headings and the material footer should be removed.
+- Updated src/fdtd/plot_fields.py and regenerated the current_spectrum PNG/PDF pairs in src/outputs/ and src/outputs/presentation/current_source/.
+- Restored the waveform and Fourier magnitude alongside cumulative energy. Retained the mathematical axis labels and cutoff markers. Ran freq.py, matched the archived energy curve and cutoff, and inspected the exported three-panel PNG and PDF text.
+
+## 2026-11-30T12:07:25-05:00 | remove-source-energy-panel-heading
+
+- Codex for Xiaodi, local main based on 91f4cfc. Removed the remaining panel heading from src/fdtd/plot_fields.py so all three panels use their axis labels. Regenerated the current_spectrum PNG/PDF pairs in src/outputs/ and src/outputs/presentation/current_source/.
+- Verified the exported PDFs omit the heading and retain the waveform axis label, retained-energy label, and 99% cutoff.
+
+## 2026-11-30T12:23:38-05:00 | document-sphere-angular-sampling
+
+- Codex for Xiaodi, local main based on 91f4cfc. Added the angular nodes, pole treatment, and total sample count to the local report source docs/project_summary_sections/04_surface.tex.
+- Verified the angle convention against the extraction code and the 48-by-48 counts against the saved far-field refinement archives for N=92, 132, and 172. The angular count is specific to that run. Verified the local report with a LaTeX draft build. No changes to the solver or Overleaf.
+
+## 2026-11-30T12:25:51-05:00 | keep-sphere-sampling-counts-generic
+
+- Codex for Xiaodi, local main based on 91f4cfc. Removed the run-specific 48-by-48 statement from docs/project_summary_sections/04_surface.tex at the user's request. Checked that the angular definitions and symbolic total remain.
+
+## 2026-11-30T12:28:16-05:00 | restore-title-free-source-spectrum-plot
+
+- Codex for Xiaodi, local main based on 91f4cfc. Observed the three panel headings and the material footer call had returned in src/fdtd/plot_fields.py. The producer of the overwrite could not be established.
+- Restored the requested formatting only in save_current_spectrum(). Regenerated both current_spectrum PNG/PDF pairs and verified all three panels, the 99% target and cutoff, and the absence of the old headings and footer. Verified the presentation data against the saved archive.
+
+## 2026-11-30T12:34:27-05:00 | simplify-sphere-sampling-preview
+
+- Codex for Xiaodi, local main based on 91f4cfc. Added the angular counts to the geometry metadata in src/fdtd/field_extraction.py. Updated src/fdtd/plot_fields.py to show the single physical-domain view with both angular counts and no permittivity caption.
+- Regenerated src/outputs/sphere_samples.png and sphere_samples.pdf with the sci interpreter. Inspected the plot and checked its PDF text for 16 rings, 32 per ring, and 512 points. All ten existing near-to-far tests passed.
+
+## 2026-11-30T12:36:30-05:00 | show-dielectric-size-in-sampling-preview
+
+- Codex for Xiaodi, local main based on 91f4cfc. Updated src/fdtd/field_extraction.py and src/fdtd/plot_fields.py to draw the configured dielectric at its actual center and radius. The preview's automatic radius encloses the source and material and leaves a cell diagonal on each side.
+- For the current displaced material sphere of radius 0.3, the preview selects R=0.5. Regenerated src/outputs/sphere_samples.png and sphere_samples.pdf, inspected the drawing and checked the sampled radii, clearances, uniform-medium branch, and manual-radius override. No production FDTD run or configuration change.
+
+## 2026-11-30T13:58:00-05:00 | add-dielectric-sphere-reference-to-report
+
+- Claude for Xiaodi, local main based on 91f4cfc. Added subsection "Dielectric sphere reference" to docs/project_summary_sections/06_verification.tex, between the homogeneous dipole reference and the discrete source normalization subsection. It defines the centered dipole in a dielectric ball, the n=1 TM matching, and the transfer factor T(omega). The exterior field is the homogeneous dipole field with p replaced by p_eff.
+- Checked by hand: T=1 when eps_1=eps_b; static limit 3eps_b/(eps_1+2eps_b). PROJECT_SUMMARY.tex compiles with pdflatex without errors. Not yet implemented in code, and no numerical comparison has been run. The configured material sphere is currently displaced from the source, so this reference requires a centered configuration.
+
+## 2026-11-30T14:10:00-05:00 | unify-verification-notation
+
+- Claude for Xiaodi. Rewrote the homogeneous-dipole and dielectric-sphere subsections of docs/project_summary_sections/06_verification.tex to match the report's notation:
+  - Fourier transform as in Sec. grid, hat-g(f)=int g e^{-2 pi i f t} dt, with e^{+i omega t} components; outgoing Hankel h_1^{(2)} and the transfer factor rederived for this convention.
+  - Source center written as bold c (Sec. surface) instead of x_0.
+  - Ball written as eps_m / Omega_m (Sec. model); background eps_b (Sec. exterior).
+  - Pulse duration written as T_s, and J = p_dot delta(x - c) stated.
+  - Azimuthal unit vector written as varphi.
+- Checks: SciPy gives T=1 for equal eps and the static limit 3 eps_b/(eps_m+2 eps_b). numpy-FFT synthesis of p_eff for eps_m=4 shows no acausal precursor (wrap amplitude 5e-13). The uploaded report compiles cleanly.
+
+## 2026-11-30T14:19:46-05:00 | clean-verification-replacement-source
+
+- Codex for Xiaodi, local main based on 91f4cfc. The pasted text duplicated the Verification heading, homogeneous dipole formulas, and final subsections. The local docs/project_summary_sections/06_verification.tex already had a single copy and now serves as the clean replacement.
+- Named the homogeneous reference fields E_exact and H_exact, used the complex dipole coefficient in the dielectric derivation, and stated the time window in terms of the transmitted pulse and ringing. Kept the existing subsection structure and transfer factor.
+- Compiled the local report twice in draft mode and verified all Verification labels occur once. A numerical check with a complex dipole coefficient matched the transfer factor to the two-equation interface system. No dielectric FDTD benchmark or remote editor change.
+
+## 2026-11-30T14:51:37-05:00 | derive-homogeneous-verification-fields
+
+- Codex for Xiaodi, local main based on 91f4cfc. Updated the local report section docs/project_summary_sections/06_verification.tex to cover the homogeneous dipole, its retarded-potential derivation with Leibniz time derivatives, and the distant observer's time-L2 comparison. Retained the previous section in a temporary backup for the later dielectric write-up.
+- Included the existing fdtd_3d temporal waveform as a point-current example, distinguished from the pulse used by the saved benchmark. Checked its integral (0.25 in current units), the original benchmark's zero integral, and finite differences of the potentials against the derived fields (maximum component difference 1.47e-9 in the sampled checks). The report compiled twice in LaTeX draft mode with resolved references. The Python benchmark and saved numerical results were not modified.
+
+## 2026-11-30T14:57:17-05:00 | shorten-homogeneous-verification
+
+- Codex for Xiaodi, local main based on 91f4cfc. Condensed docs/project_summary_sections/06_verification.tex to the homogeneous benchmark settings, exact fields implemented in analytic_dipole_check.py, and the relative time-L2 comparison implemented in fdtd_dipole_check.py. Added the reason for using a uniform medium to verify exterior reconstruction.
+- Compared the formulas and benchmark constants with the Python sources. The desktop LaTeX editor compiled PROJECT_PROGRESS_DRAFT.tex successfully after the edit.
+
+## 2026-12-01T00:27:00-05:00 | derive-dipole-potentials-from-maxwell
+
+- Codex for Xiaodi, local main based on 91f4cfc. Expanded the homogeneous dipole reference in docs/project_summary_sections/06_verification.tex. Derived the potentials from the source-free pair of Maxwell equations, used the Lorenz gauge to decouple the wave equations, and evaluated the retarded Green function for the point current and charge.
+- Checked the signs and factors against the Maxwell equations and the dipole field expressions. The desktop editor compiled PROJECT_SUMMARY.tex, the main file that includes this section.
+
+## 2026-12-01T00:33:03-05:00 | streamline-dipole-derivation-cross-references
+
+- Codex for Xiaodi, local main based on 91f4cfc. Compared the supplied report PDF with the editable sections and revised docs/project_summary_sections/06_verification.tex. The point dipole derivation now references the existing Maxwell equations, charge conservation and retarded Green function. Added equation labels to docs/project_summary_sections/01_model.tex and docs/project_summary_sections/05_exterior.tex for the latter two references.
+- Verified that each reference used in the section resolves to a unique label in the source. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T00:36:34-05:00 | move-retarded-potential-derivation-to-exterior
+
+- Codex for Xiaodi, local main based on 91f4cfc. Moved the general Maxwell-to-potentials derivation, Lorenz gauge, and retarded Green function to docs/project_summary_sections/05_exterior.tex, where the volume potentials lead into the equivalent surface formulas. In docs/project_summary_sections/06_verification.tex, the homogeneous dipole now references those general equations and applies them to its point current and charge.
+- Checked all equation and section references in the two chapters. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T00:47:04-05:00 | derive-wave-operator-before-defining-it
+
+- Codex for Xiaodi, local main based on 91f4cfc. In docs/project_summary_sections/05_exterior.tex, expanded Ampere's law before introducing the wave operator, showed the substitution epsilon_b = c_b^(-2), and used the same operator notation for the vector potential, scalar potential, and Green function.
+- The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T00:47:49-05:00 | state-curl-of-a-scalar-gradient
+
+- Codex for Xiaodi, local main based on 91f4cfc. Added the curl-of-gradient identity and the simply connected domain argument to the scalar-potential paragraph in docs/project_summary_sections/05_exterior.tex. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T00:54:08-05:00 | tighten-exterior-reconstruction-prose
+
+- Codex for Xiaodi, local main based on 91f4cfc. Shortened the explanatory prose in docs/project_summary_sections/05_exterior.tex and wrote the scalar wave equation from Gauss's law as one chain of equalities. Checked the existing labels and requested identities. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:08:59-05:00 | explain-jumps-in-equivalent-surface-problem
+
+- Codex for Xiaodi, local main based on 91f4cfc. In docs/project_summary_sections/05_exterior.tex, connected continuity across the physical sampling sphere to the boundary conditions in docs/project_summary_sections/01_model.tex. Explained the zero-interior equivalent problem and cited Schneider Section 14.2, Figure 14.1. Added labels to the existing interface equations.
+- Verified the new references and the outward-normal current signs. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:14:14-05:00 | split-interface-equation-blocks
+
+- Codex for Xiaodi, local main based on 91f4cfc. Applied the supplied two-block interface equation layout in docs/project_summary_sections/01_model.tex with both cross-reference labels. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:20:25-05:00 | connect-electric-and-magnetic-field-potentials
+
+- Codex for Xiaodi, local main based on 91f4cfc. Removed the figure locator from the equivalence citation in docs/project_summary_sections/05_exterior.tex and explained how the earlier electric-source field formula combines with the magnetic-source contribution in the time domain. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:23:48-05:00 | write-out-electric-and-magnetic-field-contributions
+
+- Codex for Xiaodi, local main based on 91f4cfc. Expanded the explanation in docs/project_summary_sections/05_exterior.tex to show the electric-source fields, derive the magnetic-source fields from Gauss's and Ampere's laws, and state how their sum reduces to the earlier electric-source expression. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:25:36-05:00 | add-schneider-recommended-citation-year
+
+- Codex for Xiaodi, local main based on 91f4cfc. Added 2010, the year specified in Schneider's recommended citation on the author's website, to the reference in docs/project_summary_sections/10_references.tex. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:29:12-05:00 | unify-scalar-potential-notation
+
+- Codex for Xiaodi, local main based on 91f4cfc. Used phi for the electric scalar potential and phi_m for the magnetic scalar potential in docs/project_summary_sections/05_exterior.tex. Removed the redundant notation equivalences and verified the chapter's symbol usage. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T01:36:15-05:00 | explain-equivalent-magnetic-surface-sources
+
+- Codex for Xiaodi, local main based on 91f4cfc. Added a sentence after the surface-source formula in docs/project_summary_sections/05_exterior.tex identifying the tangential electric field jump and the normal magnetic flux jump. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T02:48:22-05:00 | expand-sphere-quadrature-derivation
+
+- Codex for Xiaodi, local main based on 91f4cfc. Expanded the surface quadrature subsection in docs/project_summary_sections/05_exterior.tex to derive the exact spherical patch areas, show that they sum to the sphere area, and explain how the weights and retarded-time interpolation enter the discrete surface integral.
+- Checked 512 weights from the implementation against the equivalent sine formula and the total area, and tested the retarded interpolation on linear data. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T02:52:20-05:00 | shorten-spherical-quadrature-presentation
+
+- Codex for Xiaodi, local main based on 91f4cfc. Rewrote the quadrature subsection in docs/project_summary_sections/05_exterior.tex to start with the spherical parametrization and proceed directly to the patch areas and retarded sum. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T11:33:35-05:00 | document-fully-discrete-exterior-reconstruction
+
+- Codex for Xiaodi, local main based on 91f4cfc. Applied the supplied chapter revision in docs/project_summary_sections/05_exterior.tex, corrected the azimuthal patch index to j, and added the fully discrete reconstruction. The subsection gives the time-difference stencils, retarded-time interpolation, and weighted field sums used by reconstruct_fields.
+- Checked the section references and verified signs and material factors by comparing the implementation with independently differentiated retarded potentials on a small synthetic case. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T11:36:28-05:00 | shorten-discrete-reconstruction-subsection
+
+- Codex for Xiaodi, local main based on 91f4cfc. Condensed the final subsection of docs/project_summary_sections/05_exterior.tex into a single time-difference stencil, a shared interpolation rule, and the two complete field sums. The desktop editor compiled PROJECT_SUMMARY.tex successfully.
+
+## 2026-12-01T13:49:01-05:00 | connect-magnetic-potentials-to-lorenz-gauge
+
+- Codex for Xiaodi, local main based on 91f4cfc. In `docs/project_summary_sections/05_exterior.tex`, stated the Lorenz gauge and the two wave equations for the equivalent magnetic sources. Linked these equations to the existing retarded surface potentials to explain their material factors.
+- Compared the source with the author-provided chapter and verified that the new paragraph is the only difference. The desktop editor compiled `docs/PROJECT_SUMMARY.tex` successfully.
+
+## 2026-12-02T01:59:55-05:00 | far-field verification in three directions
+
+- Updated fdtd_dipole_check.run_refinement to reuse one sphere recording per grid for the primary observer and two additional directions at the same distance. Added direction_errors.csv and a two-panel E/H relative time-L2 figure.
+- Ran N=90,110,130 with 48 by 48 sphere samples in src/outputs/fdtd_dipole/far_grid_90_110_130_directions. All six directional error series decreased. The maximum at N=130 was 0.377%. Verified the figure and compared the primary CSV values to the original metric. A separate two-grid check observed two FDTD runs for six reconstructions.
+
+## 2026-12-02T16:24:03-05:00 | optional Gaussian smoothing of variable permittivity
+
+- Codex for Xiaodi, local main based on 91f4cfc. Added a physical smoothing width (default zero) in src/fdtd/fdtd_3d.py. Smooth the native Yee samples of the complete material contrast, with zero exterior contrast. src/fdtd/err_analysis.py uses the selected material for both timestep checks and solving. src/fdtd/nonuniform_sphere_convergence.py and src/fdtd/field_extraction.py include the finite filter stencil in sphere placement.
+- Verified a variable-permittivity ellipsoid against an explicit normalized 3D Gaussian sum, one Yee/PML step, speed bounds and three-mesh extraction clearance. Of 17 existing tests across material functions, automatic grid sizing and nonuniform studies, one test failed in two parameter cases on its 50-step timing margin. Reproduced the same failures with the original err_analysis.py from HEAD. No production FDTD experiment run.
+
+## 2026-12-02T19:52:34-05:00 | dipole-field-potential-order
+
+- Codex for Xiaodi, local main based on 91f4cfc. In src/fdtd/analytic_dipole_check.py, express the exact electric field as minus_dt_A + minus_grad_phi using the same dot products as the active report. Updated the potential ordering in the report's 05_exterior.tex and 06_verification.tex, and corrected the displacement-current sign in the former.
+- Desktop report compilation succeeded. Eight analytic dipole tests passed. Compared with the previous double-cross formula in unit and nonunit media at near, far and axial points.
+
+## 2026-12-02T21:18:27-05:00 | restore-dipole-check-import
+
+- Codex for Xiaodi on local main at 91f4cfc. Removed the unused import of epsilon from a test module in src/fdtd/analytic_dipole_check.py. The working copy already used the double-cross electric field formula.
+- Verified with the sci interpreter that fdtd_dipole_check imports, evaluates the far-point reference and plans a 128-cells-per-axis grid. All eight analytic dipole tests passed. Full FDTD refinement was not run.
+
+## 2026-12-03T00:12:01-05:00 | dipole-refinement-figure-titles
+
+- Codex for Xiaodi on local main. Updated the two refinement titles in src/fdtd/fdtd_dipole_check.py and added an optional point-total switch to src/fdtd/figure_style.py. Regenerated refinement and direction_errors PDF/PNG figures from the saved NPZ and CSV in src/outputs/fdtd_dipole/far_grid_refinement.
+- Updated the report copies in readings/comp_elemag_final_project/project_summary_assets and the pulse caption in its project_summary_sections/06_verification.tex in the course workspace. Checked both PDF headings and sampling subtitles and compiled the report.
+
+## 2026-12-03T00:18:27-05:00 | label-dipole-benchmark-medium
+
+- Codex for Xiaodi on local main. Updated src/fdtd/fdtd_dipole_check.py to show the recorded homogeneous material coefficients on both refinement figures and the recorded observation point on the pulse figure. Regenerated the PDFs and PNGs from the saved sweep and updated the two report graphics. Checked the PDF labels and compiled the report.
+
+## 2026-12-03T01:45:59-05:00 | nonuniform-exterior-grid-comparison
+
+- Codex for Xiaodi on local main at 91f4cfc. Added an exterior option to the existing locally modified src/fdtd/nonuniform_sphere_convergence.py, reusing fdtd_3d material selection, the shared grid plan and retarded surface reconstruction. Documented the entry point in docs/PROJECT_STATUS.md.
+- Ran three reduced grids (36, 44 and 48 cells per axis) with Gaussian width 0.025, exported the traces and plot, and independently reproduced all 12 adjacent-grid relative differences from those traces. Six existing nonuniform sphere tests passed. Production-resolution results have not been generated for this option.
+
+## 2026-12-03T01:48:44-05:00 | sphere-only refinement controls
+
+- Codex for Xiaodi on local main at 91f4cfc. In src/fdtd/nonuniform_sphere_convergence.py, added angular-grid and mesh-ratio CLI controls, separated smoothed sphere outputs by physical Gaussian width and saved the actual width and angular counts in each NPZ. Updated docs/PROJECT_STATUS.md.
+- Verified sphere-only recording, plot, CSV and saved metadata on reduced 36, 44 and 48 grids using sigma 0.025 and 6 by 12 angular samples. Six existing sphere convergence tests passed. No production-resolution run.

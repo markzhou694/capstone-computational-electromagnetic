@@ -2,6 +2,37 @@
 
 Last reviewed: **2026-11-29**. Humans: **Xiaodi Zhou and Guanlin Wang**.
 
+## Nonuniform sampling-sphere comparison (2026-12-03)
+
+The current comparison uses sphere traces on three Yee grids. Run
+`src/fdtd/nonuniform_sphere_convergence.py` with optional `--sigma`,
+`--n-theta`, `--n-phi`, and `--refinement-ratio`. Smoothed runs save their
+angular resolution and physical smoothing width under a width-specific directory.
+
+## Nonuniform exterior refinement (2026-12-03)
+
+Run `src/fdtd/nonuniform_sphere_convergence.py --exterior` to compare the
+reconstructed fields at three observers. The optional `--sigma` overrides
+the physical Gaussian width from fdtd_3d for this run. Three reduced grids
+were verified locally. Production-resolution exterior comparisons are pending.
+
+## Extraction sphere placement diagram (2026-11-30)
+
+`src/fdtd/near-to-far-field.py --show-sphere` exports the sphere placement
+schematic through `show_the_sphere()`. The 3D cutaway and radial distances
+illustrate material padding, stencil clearance, the PML boundary, the optional
+probe cap, and the midpoint rule. The diagram uses illustrative lengths and
+can be generated independently of the simulation or saved data.
+
+## Yee interpolation illustration (2026-11-30)
+
+`src/scripts/plot_yee_ex_interpolation.py` draws a local h=1 example showing
+four Ex edge samples in one Yee cell and the four additional samples in its
+neighbor used by the existing `field_extraction.trilinear` function. PNG/SVG
+and a numerical-check JSON are saved in `src/outputs/yee_interpolation/`.
+The actual helper reproduces Ex=x at the illustrated point and a multiaffine
+field at five probes. This is an interpolation illustration, not an FDTD run.
+
 ## Author-supplied introduction edited
 
 Section1.1 now follows Xiaodi's supplied prose: whole-space vacuum background,
@@ -1122,3 +1153,24 @@ the timeline. Local claims are not shared until pushed.
 - The reorganization and review-policy correction follow Xiaodi's direct
   instructions. AI may implement explicitly requested rule changes and must
   log the authorization; it still cannot make autonomous governance edits.
+
+### Figure metadata update (2026-11-29)
+
+Plot exports now include stored permittivity information. Variable-media results
+persist a material caption based on sampled Yee-grid extrema; legacy results
+without metadata are marked explicitly rather than labeled using current settings.
+Fifteen archived-data presentation figure pairs were refreshed without FDTD solves.
+Volume snapshots/animations require their next run because raw frames are not archived.
+
+### Distant dipole verification (2026-11-29)
+
+fdtd_dipole_check.py now also compares exterior reconstruction at (20,5,10)
+with exact homogeneous dipole fields, reusing its FDTD sphere histories.
+Coarse N48/N64 runs with 32x64 sphere samples gave about 2.09%/1.26%
+relative time-L2 errors in E and H. These demonstrate a decreasing error,
+not a completed convergence-order study. Default production settings remain unrun.
+
+The dipole far-field benchmark now defaults to shared spectral/phase grid
+planning (freq.PHASE_TOL_DEG, with an optional local override), using the
+benchmark p_dot spectrum and L=RADIUS. Current 99%/1-degree settings select
+90^3 cells; this production configuration has been planned but not run.

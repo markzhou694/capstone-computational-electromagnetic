@@ -65,7 +65,7 @@ def main():
                                                        int(results[0]['n_theta']),int(results[0]['n_phi']))
         # Actual finest-grid physical domain; the source is an ideal point.
         width=float(results[-1]['box_half_width']-results[-1]['pml_length'])
-        geometry=dict(points=points,center=results[0]['center'],radius=float(results[0]['radius']),
+        geometry=dict(epsilon=results[0]["epsilon"], points=points,center=results[0]['center'],radius=float(results[0]['radius']),
                       source_radius=0.,physical_bounds=np.array([[-width,width]]*3))
         path=plots.save_sphere_samples(geometry,destination/'sphere_verification')
         record(table_path,[path])

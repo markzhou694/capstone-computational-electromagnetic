@@ -37,7 +37,7 @@ def dipole_moment(times, p0=None, duration=None):
     times = np.asarray(times, dtype=float)
     duration = PULSE_DURATION if duration is None else duration
     omega = np.pi / duration
-    active = (times > 0) & (times < duration)
+    active = (times > 0) & (times < duration) # time mask for the pulse 
     phase = omega * np.clip(times, 0.0, duration)
     pulse = np.where(active, np.sin(phase)**4, 0.0)
     first = np.where(active, omega*(np.sin(2*phase) - 0.5*np.sin(4*phase)), 0.0)
@@ -49,10 +49,11 @@ def dipole_moment(times, p0=None, duration=None):
 def dipole_fields(points, times, *, epsilon=None, mu=None, center=None, p0=None, duration=None):
     """Exact E,H at points (Np,3) and times (Nt,); return two (Nt,Np,3) arrays.
 
-    At r=|x-CENTER|>0, n=(x-CENTER)/r, evaluate p and its derivatives at t-r/c:
-      E = [ (3*n*(n.p)-p)/r**3 + (3*n*(n.p_dot)-p_dot)/(c*r**2)
-            + n x (n x p_ddot)/(c**2*r) ] / (4*pi*epsilon)
-      H = [ p_dot x n/r**2 + p_ddot x n/(c*r) ] / (4*pi)
+    At r=|x-CENTER|>0, u=(x-CENTER)/r, evaluate p and its derivatives at t-r/c:
+      E = -dt(A) - grad(phi), with -dt(A) = -mu*p_ddot/(4*pi*r).
+      -grad(phi) = [ (3*u*(u.p)-p)/r**3 + (3*u*(u.p_dot)-p_dot)/(c*r**2)
+                     + u*(u.p_ddot)/(c**2*r) ] / (4*pi*epsilon).
+      H = [ p_dot x u/r**2 + p_ddot x u/(c*r) ] / (4*pi)
     Keep the near, induction AND radiation terms; no far-field approximation.
     Optional keywords override the file settings without changing globals.
     Reference: https://web.mit.edu/6.013_book/www/chapter12/12.2.html
@@ -65,13 +66,31 @@ def dipole_fields(points, times, *, epsilon=None, mu=None, center=None, p0=None,
     r = np.linalg.norm(displacement, axis=1)[None, :, None]
     if np.any(r == 0):
         raise ValueError("The ideal dipole field is singular at CENTER.")
-    n = displacement[None, :, :] / r
+    u = displacement[None, :, :] / r
     retarded_times = np.asarray(times)[:, None] - r[0, :, 0]/c
     p, p_dot, p_ddot = dipole_moment(retarded_times, p0, duration)
-    electric = ((3*n*np.sum(n*p, axis=2, keepdims=True) - p)/r**3
-                + (3*n*np.sum(n*p_dot, axis=2, keepdims=True) - p_dot)/(c*r**2)
-                + np.cross(n, np.cross(n, p_ddot))/(c*c*r)) / (4*np.pi*epsilon)
-    magnetic = (np.cross(p_dot, n)/r**2 + np.cross(p_ddot, n)/(c*r)) / (4*np.pi)
+    minus_dt_A = -mu * p_ddot / (4*np.pi*r)
+    #minus_grad_phi = (
+   #     (3*u*np.sum(u*p, axis=-1, keepdims=True) - p)/r**3
+   #     + (3*u*np.sum(u*p_dot, axis=-1, keepdims=True) - p_dot)/(c*r**2)
+   #     + u*np.sum(u*p_ddot, axis=-1, keepdims=True)/(c**2*r)
+   # ) / (4*np.pi*epsilon)
+  
+
+
+
+
+    #electric = minus_dt_A + minus_grad_phi
+
+
+    electric = (
+    (3*u*np.sum(u*p, axis=-1, keepdims=True) - p) / r**3
+    + (3*u*np.sum(u*p_dot, axis=-1, keepdims=True) - p_dot) / (c*r**2)
+    + np.cross(u, np.cross(u, p_ddot)) / (c**2*r)
+    ) / (4*np.pi*epsilon)
+
+
+    magnetic = (np.cross(p_dot, u)/r**2 + np.cross(p_ddot, u)/(c*r)) / (4*np.pi)
     return electric, magnetic
 
 

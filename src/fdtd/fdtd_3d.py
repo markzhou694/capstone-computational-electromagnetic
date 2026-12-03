@@ -86,16 +86,16 @@ CUSTOM_FREQUENCY = 0.5       # Cycles per normalized time unit.
 # ===== 2. Material functions =====
 SPHERE_CENTER = (0.0, 0.0, 0.0)
 SPHERE_RADIUS = 0.3
-SPHERE_EPSILON = 1.5
+SPHERE_EPSILON = 2
 DEFAULT_EPSILON = 1.0
+EPSILON_SMOOTHING_SIGMA = 0.0  # Physical length; 0 keeps the sharp interface. Example: 0.02.
 
 
 def epsilon(x, y, z, default=False):
     """Positive, real permittivity; x,y,z are broadcastable coordinates.
 
-    default=False activates SPHERE_EPSILON inside the sphere; True returns
-    uniform DEFAULT_EPSILON everywhere. Both grid sizing and solve call this
-    function with only x,y,z, so this default selects the actual medium.
+    Edit the mask and the value inside it here, before any Gaussian averaging.
+    default=True returns uniform DEFAULT_EPSILON everywhere.
     Evaluated once at Ex/Ey/Ez locations. Keep the PML and its interface
     in one homogeneous background. Example dielectric sphere:
         return np.where(x*x + y*y + z*z < 0.1**2, 4.0, 1.0)
@@ -104,8 +104,29 @@ def epsilon(x, y, z, default=False):
         return DEFAULT_EPSILON
     xb, yb, zb = SPHERE_CENTER
     r_squared = (x - xb)**2 + (y - yb)**2 + (z - zb)**2
-    return np.where(r_squared < SPHERE_RADIUS**2,
-                        SPHERE_EPSILON, 1.0)
+    return np.where(r_squared < SPHERE_RADIUS**2, SPHERE_EPSILON, DEFAULT_EPSILON)
+
+
+def gaussian_radius_cells(spacing):
+    """Half-width of the Gaussian stencil along each axis, rounded to whole cells."""
+    sigma = EPSILON_SMOOTHING_SIGMA
+    if not np.isfinite(sigma) or sigma < 0:
+        raise ValueError("EPSILON_SMOOTHING_SIGMA must be finite and nonnegative.")
+    return np.floor(4 * sigma / np.asarray(spacing) + 0.5).astype(int)
+
+
+def smoothed_epsilon(x, y, z):
+    """Gaussian average of the raw epsilon values on one uniform 3D Yee component grid."""
+    from scipy.ndimage import gaussian_filter
+
+    spacing = np.array([x[1, 0, 0] - x[0, 0, 0],
+                        y[0, 1, 0] - y[0, 0, 0],
+                        z[0, 0, 1] - z[0, 0, 0]])
+    radius = gaussian_radius_cells(spacing)
+    raw = yee_solver.sample_material(epsilon, [(x, y, z)], "epsilon")[0]
+    return DEFAULT_EPSILON + gaussian_filter(
+        raw - DEFAULT_EPSILON, sigma=EPSILON_SMOOTHING_SIGMA / spacing,
+        radius=radius, mode="constant", cval=0.0)
 
 
 def mu(x, y, z):
@@ -303,7 +324,7 @@ def get_simulation_settings():
         cfl=CFL,
         current_density=custom_current,
         frame_every=FRAME_EVERY,
-        epsilon=epsilon,
+        epsilon=smoothed_epsilon if EPSILON_SMOOTHING_SIGMA else epsilon,
         mu=mu,
         pml_cells=PML_CELLS if USE_PML else 0,
         pml_order=PML_ORDER,

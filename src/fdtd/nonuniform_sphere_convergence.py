@@ -5,6 +5,8 @@ The base mesh comes from fdtd_3d.configure_grid (freq.py phase/spectrum settings
 This entry explicitly requests automatic sizing, even if AUTO_GRID is False.
 No dipole source, analytic solution or independent material model is substituted.
 Run this file; physical parameters belong in fdtd_3d.py, phase tolerance in freq.py.
+Use --exterior to compare the reconstructed E/H at three observers instead.
+Optional --sigma sets fdtd_3d's Gaussian width in physical length units for this run.
 """
 from pathlib import Path
 from time import perf_counter
@@ -16,13 +18,13 @@ import field_extraction
 from yee_solver import solve
 from field_extraction import trilinear
 from sphere_error_analysis import sphere_quadrature
-from figure_style import scientific_plot, save_figure, COLORS, FIELD_LABELS
+from figure_style import scientific_plot, save_figure, COLORS, FIELD_LABELS, material_label
 
-REFINEMENT_RATIO = 1.5  # Targets: 1, r, r**2; actual spacings account for even rounding.
+REFINEMENT_RATIO = 1.25  # Targets: 1, r, r**2; actual spacings account for even rounding.
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1]/'outputs'/'nonuniform_sphere_convergence'
 LABELS = ('E', 'H', 'Et', 'Ht')
-# Reuse the existing native-Yee homogeneous-exterior check; no integral is run.
+# Both modes require a homogeneous exterior around the same sampling sphere.
 exterior_materials = import_module('near-to-far-field').exterior_materials
 
 
@@ -74,7 +76,10 @@ def choose_sampling_sphere(physical, meshes):
     material_radius=float(fdtd_3d.SPHERE_RADIUS)
     if material_center.shape!=(3,) or not np.isfinite(material_center).all() or not np.isfinite(material_radius) or material_radius<=0:
         raise ValueError('Require a finite SPHERE_CENTER and positive SPHERE_RADIUS.')
-    enclosed=max(float(fdtd_3d.CUSTOM_RADIUS),np.linalg.norm(material_center-center)+material_radius)
+    # A separable Gaussian can spread contrast out to the corner of its stencil.
+    reach = max(np.linalg.norm(m['spacing'] * fdtd_3d.gaussian_radius_cells(m['spacing']))
+                for m in meshes)
+    enclosed=max(float(fdtd_3d.CUSTOM_RADIUS),np.linalg.norm(material_center-center)+material_radius+reach)
     wall=min(np.min(center-physical[:,0]),np.min(physical[:,1]-center))
     collar=max(np.linalg.norm(m['spacing']) for m in meshes)
     lower,upper=enclosed+collar,wall-collar
@@ -111,12 +116,16 @@ def configure_grid():
     sphere=choose_sampling_sphere(physical,meshes)
     center,radius=sphere['center'],sphere['radius']
     c_min,c_max=np.inf,0.0
-    for mesh in meshes:
+    for level, mesh in enumerate(meshes):
         print('Checking material speed bounds:',mesh['cells'],flush=True)
         nodes=[np.linspace(lo,hi,n+1) for (lo,hi),n in zip(mesh['bounds'],mesh['cells'])]
         centers=[(q[:-1]+q[1:])/2 for q in nodes]
         # Reject any resolved epsilon/mu contrast in a stencil collar or exterior.
-        exterior_materials(settings,nodes,centers,sphere)
+        background = exterior_materials(settings,nodes,centers,sphere)
+        if level == 0:
+            epsilon_b, mu_b = background
+        else:
+            np.testing.assert_allclose(background, (epsilon_b, mu_b), rtol=1e-12, atol=0)
         lo,hi=freq.material_speed_bounds(settings['epsilon'],settings['mu'],mesh['bounds'],mesh['cells'])
         c_min,c_max=min(c_min,lo),max(c_max,hi)
     target=min(settings['cfl']/(c_max*np.sqrt(np.sum(m['spacing']**-2))) for m in meshes)
@@ -131,7 +140,7 @@ def configure_grid():
                 steps=steps,dt=dt,physical_bounds=physical,center=center,radius=radius,
                 n_theta=field_extraction.N_THETA,n_phi=field_extraction.N_PHI,
                 sphere_safety={k:sphere[k] for k in ('enclosed_radius','stencil_collar','radius_min','radius_max')},
-                c_min=c_min,c_max=c_max)
+                c_min=c_min,c_max=c_max,epsilon_b=epsilon_b,mu_b=mu_b)
 
 
 def run_level(plan, level, points):
@@ -192,7 +201,8 @@ def run_level(plan, level, points):
     np.testing.assert_allclose(times,np.arange(plan['steps']+1)*plan['dt'],rtol=1e-13,atol=1e-14)
     return dict(times=np.asarray(times),E=np.asarray(electric),H=np.asarray(magnetic),
                 cells=np.asarray(cells),spacing=mesh['spacing'],bounds=mesh['bounds'],
-                dt=solution['dt'],steps=steps,pml_cells=settings['pml_cells'])
+                dt=solution['dt'],steps=steps,pml_cells=settings['pml_cells'],
+                material_note=material_label(solution))
 
 
 def space_time_norm(values, times, weights):
@@ -259,7 +269,7 @@ def compare_levels(results, normals, weights):
 
 
 @scientific_plot
-def save_plots(times, table, curves, output_dir, *, grid_cells):
+def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=None):
     """Plot differences with actual (Nx,Ny,Nz) counts, including PML cells.
 
     grid_cells contains the coarse, medium and fine counts from run results;
@@ -277,11 +287,11 @@ def save_plots(times, table, curves, output_dir, *, grid_cells):
     for i,ax in enumerate(axes.flat):
         ax.plot(times,100*curves[i,0],color=COLORS[0],label=pair_labels[0])
         ax.plot(times,100*curves[i,1],color=COLORS[1],ls='--',label=pair_labels[1])
-        ax.set_title(FIELD_LABELS[i]+f': observed p = {table[i,4]:.2f}')
-        ax.set_xlabel('Time (solver units)'); ax.set_ylabel('Peak-normalized difference (%)')
+        ax.set_title(FIELD_LABELS[i]+rf': observed $p = {table[i,4]:.2f}$')
+        ax.set_xlabel('Time $t$ (solver units)'); ax.set_ylabel('Peak-normalized difference (%)')
         ax.grid(True);ax.legend()
     fig.suptitle('Variable dielectric: sphere self-convergence\n'+grid_note,fontsize=12)
-    paths=save_figure(fig,output_dir/'sphere_difference');plt.close(fig)
+    paths=save_figure(fig,output_dir/'sphere_difference', material=material_note);plt.close(fig)
     fig,ax=plt.subplots(figsize=(7,4),layout='constrained')
     x=np.arange(4)
     ax.bar(x-.18,100*table[:,2],.36,label=pair_labels[0],color=COLORS[0])
@@ -289,27 +299,33 @@ def save_plots(times, table, curves, output_dir, *, grid_cells):
     ax.set_xticks(x,FIELD_LABELS);ax.set_ylabel('Relative space-time difference (%)')
     ax.legend();ax.grid(axis='y');ax.set_title('Common finest-grid normalization')
     fig.suptitle(grid_note,fontsize=10)
-    paths+=save_figure(fig,output_dir/'convergence_comparison');plt.close(fig)
+    paths+=save_figure(fig,output_dir/'convergence_comparison', material=material_note);plt.close(fig)
     return paths
 
 
 def main():
+    sigma = float(fdtd_3d.EPSILON_SMOOTHING_SIGMA)
+    # Preserve the original sharp-interface output path.
+    output_dir = OUTPUT_DIR / f'sigma_{sigma}' if sigma else OUTPUT_DIR
+    print(f'Sphere refinement: Gaussian width={sigma:g}, angular grid='
+          f'{field_extraction.N_THETA} x {field_extraction.N_PHI}', flush=True)
     plan=configure_grid()
     points,normals,weights=sphere_quadrature(plan['radius'],plan['center'],plan['n_theta'],plan['n_phi'])
     print('Source and materials: fdtd_3d settings; differences are NOT exact errors.')
     print('Self-convergence cannot detect shared PML/model bias; p is measured, not forced to 2.')
-    OUTPUT_DIR.mkdir(parents=True,exist_ok=True)
+    output_dir.mkdir(parents=True,exist_ok=True)
     # Save exact source/configuration text used, including user-defined callables.
     import inspect
     for module in (fdtd_3d,freq,field_extraction):
-        (OUTPUT_DIR/(module.__name__+'_snapshot.py.txt')).write_text(inspect.getsource(module))
+        (output_dir/(module.__name__+'_snapshot.py.txt')).write_text(inspect.getsource(module))
     results=[]
     for level in range(3):
         result=run_level(plan,level,points);results.append(result)
         name='x'.join(str(n) for n in result['cells'])
         settings=plan['settings']
-        np.savez_compressed(OUTPUT_DIR/f'sphere_{name}.npz',**result,
+        np.savez_compressed(output_dir/f'sphere_{name}.npz',**result,
                             points=points,normals=normals,weights=weights,
+                            epsilon_smoothing_sigma=sigma,n_theta=plan['n_theta'],n_phi=plan['n_phi'],
                             physical_bounds=plan['physical_bounds'],
                             center=plan['center'],radius=plan['radius'],**plan['sphere_safety'],
                             pml_order=settings['pml_order'],pml_reflection=settings['pml_reflection'],
@@ -318,16 +334,115 @@ def main():
                             c_min=plan['c_min'],c_max=plan['c_max'],**{'grid_config_'+k:v for k,v in plan['grid_config'].items()})
     table,curves=compare_levels(results,normals,weights)
     header='field,D_coarse_medium,D_medium_fine,relative_D_coarse_medium,relative_D_medium_fine,observed_p,estimated_relative_fine_error'
-    with (OUTPUT_DIR/'convergence.csv').open('w') as f:
+    with (output_dir/'convergence.csv').open('w') as f:
         f.write(header+'\n')
         for label,row in zip(LABELS,table):
             f.write(label+','+','.join(f'{v:.12g}' for v in row)+'\n')
             print(f'{label}: differences={100*row[2]:.5g}%, {100*row[3]:.5g}%; p={row[4]:.4g}; conditional fine estimate={100*row[5]:.5g}%')
-    for path in save_plots(results[0]['times'],table,curves,OUTPUT_DIR,
-                           grid_cells=[result['cells'] for result in results]): print('Saved:',path)
-    print('Data:',OUTPUT_DIR)
+    for path in save_plots(results[0]['times'],table,curves,output_dir,
+                           grid_cells=[result['cells'] for result in results],
+                           material_note=material_label(results[-1])): print('Saved:',path)
+    print('Data:',output_dir)
     return results,table
 
 
+@scientific_plot
+def run_exterior_refinement(output_dir=None):
+    """Compare adjacent grids at three exterior points using the finest time-L2 norm."""
+    import csv
+    import matplotlib.pyplot as plt
+
+    sigma = fdtd_3d.EPSILON_SMOOTHING_SIGMA
+    plan = configure_grid()
+    points, normals, weights = sphere_quadrature(plan['radius'], plan['center'],
+                                                 plan['n_theta'], plan['n_phi'])
+    directions = np.array([(1, 1, 1), (2, 3, 1), (3, -2, 1)])
+    distance = 100 * np.sqrt(3)
+    observers = plan['center'] + distance * directions / np.linalg.norm(directions, axis=1)[:, None]
+    if output_dir is None:
+        output_dir = OUTPUT_DIR.parent / 'nonuniform_exterior_refinement' / f'sigma_{sigma:g}'
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    reconstruct = import_module('near-to-far-field').reconstruct_fields
+    fields = []
+    counts = []
+    for level in range(3):
+        result = run_level(plan, level, points)
+        surface = dict(center=plan['center'], radius=plan['radius'], points=points,
+                       normals=normals, weights=weights, epsilon=plan['epsilon_b'],
+                       mu=plan['mu_b'], times=result['times'], electric=result['E'],
+                       magnetic=result['H'], material_note=result['material_note'])
+        traces = [reconstruct(surface, observer) for observer in observers]
+        # Axes: observer, field (E/H), observation time, Cartesian component.
+        waves = np.array([[trace['electric'], trace['magnetic']] for trace in traces])
+        times = np.array([trace['times'] for trace in traces])
+        if level == 0:
+            common_times = times
+        else:
+            np.testing.assert_allclose(times, common_times, rtol=0, atol=1e-12)
+        fields.append(waves)
+        counts.append(int(result['cells'][0]))
+        np.savez_compressed(output_dir / f'N{counts[-1]}.npz', electric=waves[:, 0],
+                            magnetic=waves[:, 1], times=times, observers=observers,
+                            directions=directions, sigma=sigma, cells=result['cells'],
+                            spacing=result['spacing'], radius=plan['radius'],
+                            n_theta=plan['n_theta'], n_phi=plan['n_phi'],
+                            material_note=result['material_note'])
+        material_note = result['material_note']
+        del result, surface
+
+    def time_norm(waveforms):
+        squared = np.sum(waveforms**2, axis=-1)
+        intervals = np.diff(common_times, axis=1)[:, None, :]
+        return np.sqrt(np.sum(intervals * (squared[..., 1:] + squared[..., :-1]) / 2, axis=-1))
+
+    reference = time_norm(fields[-1])
+    differences = []
+    with (output_dir / 'direction_differences.csv').open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['N1','N2','dir_x','dir_y','dir_z','relative_L2_E','relative_L2_H'])
+        for i in range(2):
+            absolute = time_norm(fields[i] - fields[i+1])
+            relative = np.divide(absolute, reference, out=np.full_like(absolute, np.nan),
+                                 where=reference > 0)
+            differences.append(relative)
+            for direction, values in zip(directions, relative):
+                writer.writerow([counts[i], counts[i+1], *direction, *values])
+    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(8, 3.8), layout='constrained')
+    for component, ax in enumerate(axes):
+        for j, direction in enumerate(directions):
+            ax.plot([0, 1], [100 * diff[j, component] for diff in differences],
+                    marker=('o', 's', '^')[j], linestyle=('-', '--', ':')[j],
+                    color=COLORS[j], label=str(tuple(map(int, direction))))
+        ax.set_xticks([0, 1], [f'{counts[i]} vs {counts[i+1]}' for i in range(2)])
+        ax.set(xlabel='Cells per axis', title=('E', 'H')[component])
+    axes[0].set_ylabel('Relative time-$L^2$ difference (%)')
+    axes[1].legend(title='Direction')
+    fig.suptitle('Exterior reconstruction under grid refinement\n'
+                 + material_note + rf', $\sigma={sigma:g}$')
+    save_figure(fig, output_dir / 'direction_differences', show_material=False)
+    plt.close(fig)
+    print('Saved exterior reconstructions and grid differences:', output_dir)
+
+
 if __name__=='__main__':
-    main()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--exterior', action='store_true', help='compare reconstructed exterior E/H')
+    parser.add_argument('--sigma', type=float, help='override the physical Gaussian width for this run')
+    parser.add_argument('--n-theta', type=int, help='number of polar sampling rings')
+    parser.add_argument('--n-phi', type=int, help='number of azimuthal samples per ring')
+    parser.add_argument('--refinement-ratio', type=float, help='successive spatial refinement factor')
+    args = parser.parse_args()
+    if args.n_theta is not None:
+        field_extraction.N_THETA = args.n_theta
+    if args.n_phi is not None:
+        field_extraction.N_PHI = args.n_phi
+    if args.refinement_ratio is not None:
+        REFINEMENT_RATIO = args.refinement_ratio
+    if args.sigma is not None:
+        fdtd_3d.EPSILON_SMOOTHING_SIGMA = args.sigma
+    if args.exterior:
+        run_exterior_refinement()
+    else:
+        main()

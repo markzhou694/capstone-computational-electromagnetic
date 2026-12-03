@@ -9,8 +9,8 @@ import numpy as np
 import fdtd_3d
 from plot_fields import save_sphere_samples
 
-RADIUS = None       # None: halfway between source radius and nearest physical wall.
-N_THETA =16        # Latitude rings, excluding the poles.
+RADIUS = None       # None: preview automatically encloses the source and dielectric.
+N_THETA =32       # Latitude rings, excluding the poles.
 N_PHI =32         # Samples per ring; no additional pole samples.
 
 
@@ -47,7 +47,7 @@ def sphere_points(physical_bounds, radius=None, n_theta=16, n_phi=32):
     ))
     return dict(points=center + radius * normals, normals=normals,
                 center=center, radius=radius, source_radius=source_radius,
-                physical_bounds=bounds.copy())
+                physical_bounds=bounds.copy(), n_theta=n_theta, n_phi=n_phi)
 
 
 def trilinear(values, axes, points):
@@ -111,13 +111,33 @@ def extract_sphere(result, radius=None, n_theta=16, n_phi=32):
 
 
 def main():
-    """Preview the sphere using saved fdtd_3d settings, without running FDTD."""
+    """Preview the source, dielectric sphere and extraction points without solving."""
     bounds = np.array((fdtd_3d.X_RANGE, fdtd_3d.Y_RANGE, fdtd_3d.Z_RANGE), dtype=float)
     cells = (fdtd_3d.NX, fdtd_3d.NY, fdtd_3d.NZ)
     spacing = (bounds[:, 1] - bounds[:, 0]) / cells
-    pml_cells = fdtd_3d.pml_length_to_cells(fdtd_3d.PML_length, bounds, cells)
+    pml_cells = (fdtd_3d.pml_length_to_cells(fdtd_3d.PML_length, bounds, cells)
+                 if fdtd_3d.USE_PML else 0)
     physical_bounds = bounds + np.column_stack((pml_cells*spacing, -pml_cells*spacing))
-    sphere = sphere_points(physical_bounds, RADIUS, N_THETA, N_PHI)
+    source_center = np.asarray(fdtd_3d.CUSTOM_CENTER, dtype=float)
+    material_center = np.asarray(fdtd_3d.SPHERE_CENTER, dtype=float)
+    material_radius = float(fdtd_3d.SPHERE_RADIUS)
+    has_dielectric = fdtd_3d.SPHERE_EPSILON != 1.0
+    radius = RADIUS
+    if radius is None and has_dielectric:
+        filter_reach = np.linalg.norm(spacing * fdtd_3d.gaussian_radius_cells(spacing))
+        material_extent = np.linalg.norm(material_center - source_center) + material_radius + filter_reach
+        enclosed_radius = max(float(fdtd_3d.CUSTOM_RADIUS), material_extent)
+        wall_distance = min(np.min(source_center - physical_bounds[:, 0]),
+                            np.min(physical_bounds[:, 1] - source_center))
+        cell_diagonal = np.linalg.norm(spacing)
+        lower = enclosed_radius + cell_diagonal
+        upper = wall_distance - cell_diagonal
+        if lower >= upper:
+            raise ValueError("No room for a sphere with one cell diagonal of clearance on both sides.")
+        radius = (lower + upper) / 2
+    sphere = sphere_points(physical_bounds, radius, N_THETA, N_PHI)
+    if has_dielectric:
+        sphere.update(material_center=material_center, material_radius=material_radius)
     path = save_sphere_samples(sphere)
     print(f"Sphere radius: {sphere['radius']:g}; samples: {len(sphere['points'])}")
     print(f"Saved: {path}")

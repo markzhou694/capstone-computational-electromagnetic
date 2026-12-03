@@ -246,22 +246,22 @@ def save_plots(results, output_dir):
     from matplotlib.ticker import LogLocator, NullFormatter, FuncFormatter, FixedLocator
     paths = []
     labels = ('E','H','Et','Ht')
-    colors = plt.colormaps['viridis'](np.linspace(.12,.82,len(results)))
+    colors = plt.colormaps['Blues'](np.linspace(.45,.95,len(results)))
     line_styles = ('-', '--', '-.', ':')
     fig, axes = plt.subplots(2,2,figsize=(11.5,7.5),sharex=True,layout='constrained')
     for panel,(ax,label,math_label) in enumerate(zip(axes.flat,labels,FIELD_LABELS)):
         for i,result in enumerate(results):
             ax.plot(result['times'],100*result['peak_normalized_'+label],
-                    color=colors[i],linestyle=line_styles[i%4],label=f"N = {int(result['grid_n'])}")
+                    color=colors[i],linestyle=line_styles[i%4],label=rf"$N = {int(result['grid_n'])}$")
         ax.set_title(f"({chr(97+panel)})  {math_label}",loc='left')
         ax.set_ylabel('Peak-normalized error (%)')
         ax.set_ylim(bottom=0)
         ax.grid(axis='y')
-        if panel>=2: ax.set_xlabel('Time (solver units)')
+        if panel>=2: ax.set_xlabel('Time $t$ (solver units)')
     handles,names=axes[0,0].get_legend_handles_labels()
     fig.legend(handles,names,loc='outside lower center',ncol=min(4,len(results)))
-    fig.suptitle(f"Sphere-field verification   |   R = {float(results[0]['radius']):g}")
-    paths.extend(save_figure(fig,Path(output_dir)/'sphere_error.png'))
+    fig.suptitle(rf"Sphere-field verification   |   $R = {float(results[0]['radius']):g}$")
+    paths.extend(save_figure(fig,Path(output_dir)/'sphere_error.png', material=results[0]))
     plt.close(fig)
     if len(results)>1:
         h = np.array([float(r['h']) for r in results])
@@ -272,7 +272,7 @@ def save_plots(results, output_dir):
             legend=name
             if np.count_nonzero(valid)>=2:
                 order=np.polyfit(np.log(h[valid]),np.log(errors[valid]),1)[0]
-                legend+=f'  (p = {order:.2f})'
+                legend+=rf'  ($p = {order:.2f}$)'
             ax.loglog(h,100*errors,color=color,marker=marker,linestyle=style,
                       markerfacecolor='white',markeredgewidth=1.5,label=legend)
         scale=float(results[0]['relative_time_l2_E'])
@@ -288,7 +288,7 @@ def save_plots(results, output_dir):
         ax.yaxis.set_minor_formatter(NullFormatter())
         ax.grid(which='major')
         ax.legend(loc='upper left')
-        paths.extend(save_figure(fig,Path(output_dir)/'sphere_convergence.png'))
+        paths.extend(save_figure(fig,Path(output_dir)/'sphere_convergence.png', material=results[0]))
         plt.close(fig)
     return paths
 
