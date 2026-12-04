@@ -6,6 +6,8 @@ direction_orders.csv reports the log-log slope of the relative time-L2 error
 versus actual grid spacing for each direction and field, using all grid levels.
 Random directions reuse each grid's sphere data. Their plots and tables are
 saved separately under random_seed<seed>_n<count>.
+Sphere histories are saved under surfaces/ after each solve. Reconstruct them
+again with --surface-files file1.npz file2.npz --output-dir output_folder.
 The benchmark is a point electric dipole in a homogeneous unbounded medium.
 It uses the existing solver, spatial interpolation and retarded integral.
 Finite-grid source deposition and PML error are INCLUDED in this comparison.
@@ -219,10 +221,44 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
             surface[key] = np.asarray(values)
     surface.update(grid_n=grid_n, half_width=half_width, h=h, dt=result["dt"],
                    steps=result["steps"], pml_cells=pml_cells, pml_length=pml_cells*h,
-                   wall_seconds=result["performance"]["wall_seconds"])
+                   wall_seconds=result["performance"]["wall_seconds"],
+                   moment=np.asarray(P0), pulse_duration=PULSE_DURATION,
+                   cfl=CFL, pml_order=PML_ORDER, pml_reflection=PML_REFLECTION)
     if plan is not None:
         surface.update({'grid_config_'+key: value for key, value in plan.items()})
     return surface  # Full-grid final E/H can now be released.
+
+
+def save_surface(surface, directory):
+    """Atomically save all sphere histories and run metadata in one compressed NPZ."""
+    import tempfile
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / (f"sphere_N{int(surface['grid_n'])}_"
+                        f"theta{int(surface['n_theta'])}_phi{int(surface['n_phi'])}.npz")
+    with tempfile.NamedTemporaryFile(dir=directory, suffix=".npz", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            np.savez_compressed(stream, **surface)
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    print(f"Saved sphere histories: {path}", flush=True)
+    return path
+
+
+def load_surface(path):
+    """Load saved arrays without pickle; E/H have shape (Nt,N_theta*N_phi,3)."""
+    with np.load(path, allow_pickle=False) as data:
+        surface = {key: data[key] for key in data.files}
+    required = {"times", "points", "normals", "weights", "electric", "magnetic",
+                "center", "radius", "epsilon", "mu", "moment", "pulse_duration",
+                "grid_n", "h", "dt", "pml_length", "n_theta", "n_phi"}
+    missing = required - surface.keys()
+    if missing:
+        raise ValueError(f"Missing sphere data in {path}: {', '.join(sorted(missing))}")
+    return surface
 
 
 def run_check(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
@@ -276,14 +312,19 @@ def check_far_field(surface, point=FAR_POINT):
     No far-zone approximation: compare the full dipole E/H including near terms.
     """
     point = np.asarray(point, dtype=float)
+    center = np.asarray(surface['center'], dtype=float)
+    moment = np.asarray(surface.get('moment', P0), dtype=float)
+    duration = float(surface.get('pulse_duration', PULSE_DURATION))
     c = 1/np.sqrt(float(surface['epsilon'])*float(surface['mu']))
-    distance = np.linalg.norm(point-np.asarray(CENTER))
+    distance = np.linalg.norm(point-center)
     delay = (np.linalg.norm(point-surface['center'])-float(surface['radius']))/c
     times = surface['times'] + delay
-    if times[0] > distance/c or times[-1] < distance/c + PULSE_DURATION:
+    if times[0] > distance/c or times[-1] < distance/c + duration:
         raise ValueError('Increase T_END: far-field window must cover the full exact pulse.')
     result = import_module('near-to-far-field').reconstruct_fields(surface, point, times=times)
-    exact_E, exact_H = exact_fields([point], times)
+    exact_E, exact_H = dipole_fields(
+        [point], times, epsilon=float(surface['epsilon']), mu=float(surface['mu']),
+        center=center, p0=moment, duration=duration)
     for key, label, exact in (('electric','E',exact_E[:,0]), ('magnetic','H',exact_H[:,0])):
         result['reference_'+key] = exact
         norm = np.linalg.norm(exact, axis=1)
@@ -296,8 +337,8 @@ def check_far_field(surface, point=FAR_POINT):
         numerator = np.sum(intervals*(error[:-1]**2+error[1:]**2)/2)
         result['relative_time_l2_'+label] = np.sqrt(numerator/denominator) if denominator>0 else np.nan
     result.update(grid_n=surface['grid_n'], h=surface['h'], dt=surface['dt'],
-                  radius=surface['radius'], center=np.asarray(CENTER), moment=np.asarray(P0),
-                  pulse_duration=PULSE_DURATION, distance=distance, time_shift=delay)
+                  radius=surface['radius'], center=center, moment=moment,
+                  pulse_duration=duration, distance=distance, time_shift=delay)
     result.update({key: surface[key] for key in ("n_theta", "n_phi") if key in surface})
     result.update({key: value for key, value in surface.items() if key.startswith('grid_config_')})
     print(f'Far point={point}; distance/R={distance/surface["radius"]:.3f}; '
@@ -308,10 +349,11 @@ def check_far_field(surface, point=FAR_POINT):
 def main(output_dir=None):
     """Compare the reconstructed far field with exact dipole fields."""
     surface = record_fdtd(GRID_N, BOX_HALF_WIDTH, N_THETA, N_PHI, record_probe=False)
-    far = check_far_field(surface, FAR_POINT)
     far_dir = (Path(__file__).resolve().parents[1] / "outputs" / "fdtd_dipole" / "far_field"
                if output_dir is None else Path(output_dir))
     far_dir.mkdir(parents=True, exist_ok=True)
+    save_surface(surface, far_dir / "surfaces")
+    far = check_far_field(surface, FAR_POINT)
     np.savez(far_dir/'far_field_validation.npz', **far)
     print(f"Far reconstruction vs exact: E={far['relative_time_l2_E']:.6%}, "
           f"H={far['relative_time_l2_H']:.6%}")
@@ -442,20 +484,26 @@ def plot_direction_errors(results_by_point, directions, output_dir, *, random_se
     return paths
 
 
-def run_refinement(output_dir=None):
-    """Compare the far reconstruction on grids starting at the planned N."""
-    base_count = configure_grid(BOX_HALF_WIDTH)["cells"][0] if GRID_N is None else GRID_N
-    counts = [base_count + offset for offset in REFINEMENT_CELL_OFFSETS]
+def run_refinement(output_dir=None, *, surface_files=None):
+    """Compare far fields from new solves or previously saved sphere files."""
+    paths = [Path(path) for path in surface_files] if surface_files else []
+    if paths:
+        with np.load(paths[0], allow_pickle=False) as data:
+            center, radius = np.asarray(data["center"]), float(data["radius"])
+        runs = paths
+    else:
+        base_count = configure_grid(BOX_HALF_WIDTH)["cells"][0] if GRID_N is None else GRID_N
+        runs = [base_count + offset for offset in REFINEMENT_CELL_OFFSETS]
+        center, radius = np.asarray(CENTER, dtype=float), RADIUS
     if output_dir is None:
         output_dir = Path(__file__).resolve().parents[1] / "outputs/fdtd_dipole/far_grid_refinement"
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     rows = []
-    center = np.asarray(CENTER, dtype=float)
     primary = np.asarray(FAR_POINT, dtype=float)
     offset = primary - center
     distance = np.linalg.norm(offset)
-    if not np.isfinite(distance) or distance <= RADIUS:
+    if not np.isfinite(distance) or distance <= radius:
         raise ValueError("FAR_POINT must be finite and outside the sampling sphere.")
     points = [primary]
     directions = [offset / np.max(np.abs(offset))]
@@ -471,9 +519,22 @@ def run_refinement(output_dir=None):
 
     results_by_point = [[] for _ in points]
     direction_rows = []
-    for count in counts:
-        surface = record_fdtd(count, BOX_HALF_WIDTH, REFINEMENT_N_THETA,
-                              REFINEMENT_N_PHI, record_probe=False)
+    reference_setup = None
+    for item in runs:
+        if paths:
+            surface = load_surface(item)
+        else:
+            surface = record_fdtd(item, BOX_HALF_WIDTH, REFINEMENT_N_THETA,
+                                  REFINEMENT_N_PHI, record_probe=False)
+            save_surface(surface, output_dir / "surfaces")
+        count = int(surface["grid_n"])
+        setup = {key: surface[key] for key in
+                 ("center", "radius", "epsilon", "mu", "moment", "pulse_duration")}
+        if reference_setup is None:
+            reference_setup = setup
+        for key in setup:
+            np.testing.assert_allclose(setup[key], reference_setup[key],
+                                       err_msg=f"Different {key} across sphere files.")
         pml_length = surface["pml_length"]
         grid_rows = []
         for point, history in zip(points, results_by_point):
@@ -490,7 +551,7 @@ def run_refinement(output_dir=None):
         np.savez(output_dir / f"N{count}.npz", **result, pml_length=pml_length)
         arrival = result["distance"] * np.sqrt(result["epsilon"] * result["mu"])
         time = result["times"] - arrival
-        tail = time >= PULSE_DURATION + TAIL_DELAY
+        tail = time >= float(result["pulse_duration"]) + TAIL_DELAY
         if not np.any(tail):
             raise ValueError("Increase T_END to cover the tail measurement window.")
         row = [count, result["h"], result["dt"], pml_length]
@@ -526,4 +587,10 @@ def run_refinement(output_dir=None):
 
 
 if __name__ == "__main__":
-    run_refinement()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--surface-files", nargs="+", type=Path,
+                        help="reuse saved sphere histories for exterior reconstruction")
+    parser.add_argument("--output-dir", type=Path, help="directory for reconstruction results")
+    args = parser.parse_args()
+    run_refinement(args.output_dir, surface_files=args.surface_files)

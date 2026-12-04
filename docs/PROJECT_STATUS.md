@@ -2,6 +2,19 @@
 
 Last reviewed: **2026-12-03**. Humans: **Xiaodi Zhou and Guanlin Wang**.
 
+## Reusable dipole sphere histories (2026-12-03)
+
+New runs of `src/fdtd/fdtd_dipole_check.py` save one compressed sphere
+history per grid in `src/outputs/fdtd_dipole/far_grid_refinement/surfaces/`.
+Files such as `sphere_N128_theta128_phi128.npz` contain coordinates,
+normals, weights, aligned E/H histories, times, and source/medium/grid metadata.
+They are written after each solve, before exterior reconstruction.
+
+Pass saved files with `--surface-files file1.npz file2.npz file3.npz` and
+optionally `--output-dir folder` to reconstruct again without an FDTD solve.
+Analytic comparisons use the source and medium recorded in each file.
+The saving change applies to newly started processes.
+
 ## Latest code and report publication (2026-12-03)
 
 The latest saved code and report were published in commit a15593c under

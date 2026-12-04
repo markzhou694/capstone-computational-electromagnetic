@@ -4,6 +4,7 @@ import contextlib
 import io
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
@@ -14,6 +15,29 @@ import yee_solver
 
 
 class FDTDDipoleCheck(unittest.TestCase):
+    def test_saved_sphere_reuses_recorded_source_without_solving(self):
+        with patch.multiple(check, CENTER=(.02, -.01, .01), P0=(.5, 1., -.5),
+                            PULSE_DURATION=.8, EPSILON=1.5), \
+             contextlib.redirect_stdout(io.StringIO()):
+            surface = check.record_fdtd(24, 1., 4, 8, record_probe=False)
+            original = check.check_far_field(surface)
+        with tempfile.TemporaryDirectory() as directory:
+            with contextlib.redirect_stdout(io.StringIO()):
+                path = check.save_surface(surface, Path(directory)/"surfaces")
+            restored = check.load_surface(path)
+            for key in ("points", "weights", "times", "electric", "magnetic", "moment"):
+                np.testing.assert_array_equal(restored[key], surface[key])
+            with patch.multiple(check, CENTER=(.3, .2, .1), P0=(2., 3., 4.),
+                                PULSE_DURATION=5., EPSILON=4.), \
+                 patch.object(check, "record_fdtd", side_effect=AssertionError("Unexpected solve")), \
+                 patch.object(check, "configure_grid", side_effect=AssertionError("Unexpected plan")), \
+                 contextlib.redirect_stdout(io.StringIO()):
+                repeated = check.check_far_field(restored)
+                check.run_refinement(Path(directory)/"reused", surface_files=[path])
+            for key in ("electric", "magnetic", "reference_electric", "reference_magnetic"):
+                np.testing.assert_array_equal(repeated[key], original[key])
+            self.assertTrue((Path(directory)/"reused/direction_errors.pdf").exists())
+
     def test_random_observers_are_reproducible_unit_vectors(self):
         directions = check.random_directions(6, 2026)
         self.assertEqual(directions.shape, (6, 3))
