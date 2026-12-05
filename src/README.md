@@ -706,7 +706,10 @@ sets the duration explicitly and `None` inherits `fdtd_3d.T_END`. The solver rec
 from zero through the selected end time. Optional `MAX_DT` caps the time
 step within the CFL limit. The default material is the donut and the
 Gaussian widths are 0 and 0.01.
-Both cases use radius 0.48 and four meshes at target ratio 1.2. The shared
+Both cases use radius 0.48. `MESH_LEVELS` (at least 3; `--levels` for a single
+material) and `REFINEMENT_RATIO` set the number of meshes and their target ratio.
+With more than three meshes the CSV columns are `relative_D_1_2`, `relative_D_2_3`, ...
+Use `--plan-only` first: it prints the meshes and the uncompressed E/H volume. The shared
 base count is the larger of the two automatic estimates, rounded up to even.
 The default preview and replay select that same pair. Each uses the
 source, material parameters, domain and absorber in

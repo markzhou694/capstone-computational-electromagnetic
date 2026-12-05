@@ -1,4 +1,4 @@
-"""Sphere self-convergence for the fdtd_3d problem (four grids in the material study).
+"""Sphere self-convergence for the fdtd_3d problem (three or more grids in the material study).
 
 Material/source/box/CFL/time/PML settings come from fdtd_3d at call time.
 The base mesh comes from fdtd_3d.configure_grid (freq.py phase/spectrum settings).
@@ -34,9 +34,9 @@ RUN_MATERIAL = 'donut'       # See fdtd_3d.MATERIAL_SHAPES for the other geometr
 RUN_SIGMAS = (0, 0.01)     # Physical smoothing widths. Use (0.01,) for one case.
 RUN_RADIUS = 0.48            # Extraction sphere radius, in solver length units.
 BASE_CELLS = None            # None selects a common base automatically, or specify an even N.
-MESH_LEVELS = 4              # 3 or 4 Yee meshes.
-REFINEMENT_RATIO = 1.2
-STUDY_ANGULAR_COUNTS = (64, 128, 256)  # Each n records an n by n sphere grid.
+MESH_LEVELS = 5              # Number of Yee meshes, at least 3.
+REFINEMENT_RATIO = 1.15
+STUDY_ANGULAR_COUNTS = (32, 64, 128,256)  # Each n records an n by n sphere grid.
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1]/'outputs'/'nonuniform_sphere_convergence'
 LABELS = ('E', 'H', 'Et', 'Ht')
@@ -399,6 +399,14 @@ def compare_levels(results, normals, weights, *, include_order_estimates=True):
     return np.asarray(table), np.asarray(curves)
 
 
+def pair_color(index):
+    """Use the shared palette, then distinct Matplotlib tab colors for extra pairs."""
+    if index < len(COLORS):
+        return COLORS[index]
+    import matplotlib.pyplot as plt
+    return plt.get_cmap('tab10')(index % 10)
+
+
 @scientific_plot
 def save_plots(times, table, curves, output_dir, *, grid_cells, spacings, material_note=None,
                epsilon_range=None, sigma=None, boundary=None):
@@ -424,15 +432,15 @@ def save_plots(times, table, curves, output_dir, *, grid_cells, spacings, materi
     fig, axes = plt.subplots(2, 2, figsize=(10, 7), sharex=True, layout='constrained')
     for i, ax in enumerate(axes.flat):
         for j, label in enumerate(pair_labels):
-            ax.plot(times, 100 * curves[i, j], color=COLORS[j],
-                    linestyle=('-', '--', ':')[j], label=label)
+            ax.plot(times, 100 * curves[i, j], color=pair_color(j),
+                    linestyle=('-', '--', ':', '-.')[j % 4], label=label)
         ax.set_title(FIELD_LABELS[i])
         ax.set_ylabel('Peak-normalized difference (%)')
         ax.grid(True)
     for ax in axes[-1]:
         ax.set_xlabel('Time $t$ (solver units)')
     handles, labels = axes.flat[0].get_legend_handles_labels()
-    fig.legend(handles, labels, loc='outside lower center', ncol=pairs)
+    fig.legend(handles, labels, loc='outside lower center', ncol=min(pairs, 4))
     fig.suptitle('Field differences on the sampling sphere\n' + grid_note + '\n' + setup,
                  fontsize=12)
     paths = save_figure(fig, output_dir / 'sphere_difference', show_material=False)
@@ -478,7 +486,7 @@ def save_plots(times, table, curves, output_dir, *, grid_cells, spacings, materi
     x=np.arange(4)
     width = .76/pairs
     for j, label in enumerate(pair_labels):
-        ax.bar(x + (j-(pairs-1)/2)*width,100*table[:,pairs+j],width,label=label,color=COLORS[j])
+        ax.bar(x + (j-(pairs-1)/2)*width,100*table[:,pairs+j],width,label=label,color=pair_color(j))
     ax.set_xticks(x,FIELD_LABELS);ax.set_ylabel('Relative space-time difference (%)')
     ax.legend();ax.grid(axis='y');ax.set_title('Common finest-grid normalization')
     fig.suptitle(grid_note+'\n'+setup,fontsize=10)
@@ -551,7 +559,7 @@ def save_sphere_comparison(results, normals, weights, output_dir, sigma, tag, am
     if len(results) == 3:
         names = ['coarse_medium', 'medium_fine']
     else:
-        names = ['1_2', '2_3', '3_4']
+        names = [f'{i}_{i+1}' for i in range(1, len(results))]
     columns = ['D_'+n for n in names] + ['relative_D_'+n for n in names]
     spacings = [r['spacing'][0] for r in results]
     grids = '-'.join(mesh_name(r['cells']) for r in results)
@@ -850,9 +858,9 @@ def record_material_case(case_dir, config, plan, counts):
 
 def run_material_study(output_dir=None, materials=STUDY_MATERIALS, counts=STUDY_ANGULAR_COUNTS,
                        *, plan_only=False, plot_only=False, levels=4, base_cells=None, grid_config=None):
-    """Solve three or four Yee meshes per material and replay the full-vector sphere data."""
-    if levels not in (3, 4):
-        raise ValueError('Material studies support three or four mesh levels.')
+    """Solve three or more Yee meshes per material and replay the full-vector sphere data."""
+    if isinstance(levels, bool) or not isinstance(levels, (int, np.integer)) or levels < 3:
+        raise ValueError('Material studies need at least three mesh levels.')
     if plan_only and plot_only:
         raise ValueError('Choose one of plan_only and plot_only.')
     if not materials or any(case not in fdtd_3d.MATERIAL_SHAPES for case in materials):
@@ -920,7 +928,7 @@ def cli(argv=None):
     parser.add_argument('--n-phi', type=int, help='number of azimuthal samples per ring')
     parser.add_argument('--refinement-ratio', type=float, help='successive spatial refinement factor')
     parser.add_argument('--base-cells', type=int, help='fix the same even base count per axis across material cases')
-    parser.add_argument('--levels', type=int, choices=(3,4), help='material-study mesh count (default 4)')
+    parser.add_argument('--levels', type=int, help='material-study mesh count, at least 3 (default 4)')
     parser.add_argument('--materials', nargs='+', choices=fdtd_3d.MATERIAL_SHAPES,
                         help='dielectric cases (default: sphere ellipsoid graded_ellipsoid)')
     parser.add_argument('--angular-counts', nargs='+', type=int,

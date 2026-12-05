@@ -1696,3 +1696,21 @@ See COLLABORATION.md for the recording and correction procedure.
 ## 2026-12-05T11:35:11-05:00 | readable nonuniform progress logs
 
 - Codex for Xiaodi updated src/fdtd/nonuniform_sphere_convergence.py to print complete progress lines at five-second intervals and always print initialization and completion. Replaced carriage-return refreshes that were concatenated and truncated in the supplied terminal capture. Verified the actual callback using a controlled clock at 0, 10, 11, 506 and 892 steps, including throttling, full ETA and final output. The existing running process was left alone.
+
+## 2026-12-05T14:02:43-05:00 | allow more than four nonuniform mesh levels
+
+- Actor/recorder: Claude Code for Xiaodi, main at 78efd5b. Pre-existing uncommitted Run-setting edits in src/fdtd/nonuniform_sphere_convergence.py (MESH_LEVELS=5, REFINEMENT_RATIO=1.15, STUDY_ANGULAR_COUNTS adds 32) were present before this task; their author was not verified and they were preserved. The human's terminal run failed with "Material studies support three or four mesh levels."
+- Changed src/fdtd/nonuniform_sphere_convergence.py (level check, --levels option, generic adjacent-pair CSV names, line styles/colors for more than three pairs) and src/fdtd/nonuniform_surface_results.py (loader accepts three or more archives). Pinned the default level count in src/tests/test_nonuniform_material_study.py and added a five-mesh record/replay test. Documented the setting in src/README.md and docs/PROJECT_STATUS.md.
+- Verification: all 14 nonuniform tests passed. Running --plan-only on the actual settings produced five meshes (226 to 400 cells per axis), 908 steps and 17.68 GiB uncompressed per width. No production solve was run. Local disk had about 30 GiB free.
+
+## 2026-12-05T14:10:00-05:00 | drop the 256 angular sampling from the five-level run
+
+- Claude Code for Xiaodi, at Xiaodi's explicit choice. Changed STUDY_ANGULAR_COUNTS in src/fdtd/nonuniform_sphere_convergence.py to (32, 64, 128) and updated docs/PROJECT_STATUS.md. --plan-only now reports 4.37 GiB of uncompressed E/H per smoothing width (previously 17.68 GiB). No production solve was run.
+
+## 2026-12-05T14:20:00-05:00 | observed angular-setting change after the 256 drop (correction to the previous entry)
+
+- Recorded by Claude Code for Xiaodi. After the previous entry, src/fdtd/nonuniform_sphere_convergence.py was saved again (mtime 14:08:03 -05:00) with STUDY_ANGULAR_COUNTS = (32, 64, 128,256). Claude did not make this edit; the author is unverified (possibly a stale editor buffer). The 4.37 GiB figure in the previous entry therefore no longer describes the working tree; with 256 included, --plan-only reported 17.68 GiB per smoothing width. Not reverted pending the human's decision.
+
+## 2026-12-05T14:25:00-05:00 | keep the 256 angular sampling
+
+- Xiaodi explicitly chose to keep STUDY_ANGULAR_COUNTS = (32, 64, 128,256) in src/fdtd/nonuniform_sphere_convergence.py; Claude Code recorded the decision and updated docs/PROJECT_STATUS.md. Planned volume is 17.68 GiB uncompressed per smoothing width (about 35 GiB for both) with roughly 30 GiB of free local disk. No production solve was run.

@@ -14,8 +14,8 @@ def load_level_histories(paths, scratch):
     Keep the caller-owned scratch directory until the comparison is finished.
     """
     paths = [Path(path) for path in paths]
-    if len(paths) not in (3, 4):
-        raise ValueError('Provide three or four surface archives in coarse-to-fine order.')
+    if len(paths) < 3:
+        raise ValueError('Provide at least three surface archives in coarse-to-fine order.')
 
     results = []
     for path in paths:

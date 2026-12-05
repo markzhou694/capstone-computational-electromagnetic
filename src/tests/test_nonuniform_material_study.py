@@ -1,4 +1,4 @@
-"""Exercise the nonuniform surface study with four small Yee grids."""
+"""Exercise the nonuniform surface study with four and five small Yee grids."""
 import csv
 import io
 import sys
@@ -20,6 +20,7 @@ class NonuniformMaterialStudyTests(unittest.TestCase):
              patch.object(study.fdtd_3d, 'configure_grid',
                           side_effect=[{'cells': (60,)*3}, {'cells': (65,)*3}]), \
              patch.object(study.field_extraction, 'RADIUS'), \
+             patch.object(study, 'MESH_LEVELS', 4), \
              patch.object(study, 'run_material_study') as run:
             sigmas = []
             run.side_effect = lambda *args, **kwargs: sigmas.append(study.fdtd_3d.EPSILON_SMOOTHING_SIGMA)
@@ -46,9 +47,15 @@ class NonuniformMaterialStudyTests(unittest.TestCase):
             self.assertEqual(json.loads(manifest.read_text()), old)
 
     def test_record_and_replot_three_samplings_from_one_solve_per_mesh(self):
+        self._record_and_replot((24, 30, 34, 42))
+
+    def test_five_mesh_levels(self):
+        self._record_and_replot((24, 30, 34, 42, 48))
+
+    def _record_and_replot(self, grids):
         material = "graded_ellipsoid"
         counts = (4, 6, 8)
-        grids = (24, 30, 34, 42)
+        pairs = len(grids) - 1
         bounds = (-0.5, 0.5)
         with ExitStack() as stack:
             output = Path(stack.enter_context(tempfile.TemporaryDirectory()))
@@ -63,9 +70,10 @@ class NonuniformMaterialStudyTests(unittest.TestCase):
             stack.enter_context(patch.multiple(
                 study, T_END=0.5, MAX_DT=0.01, RUN_MATERIAL=material, RUN_SIGMAS=(0.01,),
                 RUN_RADIUS=0.26, BASE_CELLS=24, STUDY_ANGULAR_COUNTS=counts,
-                REFINEMENT_RATIO=1.18))
+                REFINEMENT_RATIO=1.18, MESH_LEVELS=len(grids)))
 
-            study.run_material_study(output, [material], counts, plan_only=True)
+            study.run_material_study(output, [material], counts, plan_only=True,
+                                     levels=len(grids))
             self.assertFalse(any(output.iterdir()))
             with patch.object(study, "solve", wraps=study.solve) as solve:
                 study.cli(['--output-dir', str(output)])
@@ -125,13 +133,14 @@ class NonuniformMaterialStudyTests(unittest.TestCase):
                 with table_path.open() as stream:
                     rows = {row["field"]: row for row in csv.DictReader(stream)}
                 self.assertEqual(set(rows), {"E", "H", "Et", "Ht"})
-                reported = [float(rows["Et"][key]) for key in
-                            ("relative_D_1_2", "relative_D_2_3", "relative_D_3_4")]
+                reported = [float(rows["Et"][f"relative_D_{i}_{i+1}"])
+                            for i in range(1, len(grids))]
                 np.testing.assert_allclose(reported, expected, rtol=1e-10)
                 with np.load(figures/f'convergence_data_{tag}_{grids_tag}.npz') as data:
                     np.testing.assert_array_equal(data['cells'][:, 0], grids)
-                    self.assertEqual(data['adjacent_peak_normalized'].shape, (4,3,len(common_times)))
-                    self.assertEqual(data['metrics'].shape, (4,6))
+                    self.assertEqual(data['adjacent_peak_normalized'].shape,
+                                     (4, pairs, len(common_times)))
+                    self.assertEqual(data['metrics'].shape, (4, 2*pairs))
                 for stem in ("sphere_difference", "sphere_order", "convergence_comparison",
                              f"tangential_map_N{grids[-2]}_N{grids[-1]}"):
                     self.assertGreater((figures / f"{stem}.pdf").stat().st_size, 0)
@@ -142,7 +151,8 @@ class NonuniformMaterialStudyTests(unittest.TestCase):
             self.assertEqual(latest.read_bytes(), archived_map.read_bytes())
             with patch.object(study.fdtd_3d, 'CUSTOM_AMPLITUDE', -123):
                 with self.assertRaises(FileNotFoundError):
-                    study.run_material_study(output, [material], counts, plot_only=True)
+                    study.run_material_study(output, [material], counts, plot_only=True,
+                                             levels=len(grids))
             latest.write_bytes(b"previous plot")
             figure.unlink()
             # Replay and resume a mixed archive containing one pre-parameter filename.
@@ -150,14 +160,15 @@ class NonuniformMaterialStudyTests(unittest.TestCase):
             first.rename(first.with_name("sphere_N24_theta4_phi4.npz"))
             with patch("plot_gaussian_epsilon.save_preview", side_effect=AssertionError("Unexpected preview")), \
                  patch.object(study, "solve", side_effect=AssertionError("Repeated Yee solve")):
-                study.run_material_study(output, [material], counts, plot_only=True)
+                study.run_material_study(output, [material], counts, plot_only=True,
+                                         levels=len(grids))
             self.assertGreater(figure.stat().st_size, 0)
             self.assertEqual(latest.read_bytes(), archived_map.read_bytes())
             for table_path, original in before_replay.items():
                 self.assertEqual(table_path.read_bytes(), original)
 
             with patch.object(study, "solve", side_effect=AssertionError("Repeated Yee solve")):
-                study.run_material_study(output, [material], counts)
+                study.run_material_study(output, [material], counts, levels=len(grids))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,15 @@
 
 Last reviewed: **2026-12-05**. Humans: **Xiaodi Zhou and Guanlin Wang**.
 
+## Five-level variable-dielectric refinement (2026-12-05)
+
+The material study now accepts any mesh count of at least three. The working-tree
+Run settings select 5 meshes at target ratio 1.15 with 32, 64, 128 and 256 points
+per angular coordinate (256 kept at Xiaodi's choice). `--plan-only` gives 226, 264,
+302, 346 and 400 cells per axis, 908 common steps and 17.68 GiB of uncompressed E/H
+per smoothing width, about 35 GiB for both, against roughly 30 GiB of free disk. Implemented and
+tested on small grids; the production five-level run has not started.
+
 ## Variable-dielectric surface refinement (2026-12-04)
 
 Running `src/fdtd/nonuniform_sphere_convergence.py` without flags selects the
