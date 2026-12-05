@@ -1,23 +1,45 @@
 # Shared project status
 
-Last reviewed: **2026-12-04**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+Last reviewed: **2026-12-05**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+
+## Variable-dielectric surface refinement (2026-12-04)
+
+Running `src/fdtd/nonuniform_sphere_convergence.py` without flags selects the
+raw and smoothed donut pair at extraction radius 0.48. Each of the four Yee meshes records
+full E/H histories on 64×64, 128×128 and 256×256 sphere grids in one solve.
+The two widths share the larger automatically planned base count (rounded
+up to even) and a refinement ratio of 1.2. Completed meshes are reusable,
+and `--plot-only` rebuilds the spherical field comparisons from disk.
+The production configuration passed the planner. Smaller end-to-end runs
+verified recording, restart and recovery of the tangential-field differences.
+Each material case saves its raw and solver-selected permittivity on the base
+Ex grid beside its setup. The standalone Gaussian preview follows the active
+FDTD configuration.
 
 ## Dielectric face geometry (2026-12-04)
 
-The active material in `src/fdtd/fdtd_3d.py` is a ball with a winking
-face. Its eyes and mouth are openings parallel to the y axis. The solid
+The active selection in `src/fdtd/fdtd_3d.py` is the graded ellipsoid.
+The optional `donut` case places a graded dielectric ring around the z axis.
+The optional ghost face has eye and mouth openings parallel to the y axis. The solid
 tongue connects to the lower lip. The material preview uses the same raw
 permittivity and Gaussian smoothing as the solver.
 
 ## Dipole verification at five distances (2026-12-04)
 
+The N=272 sphere comparison now labels the analytical reference as
+"Analytical dipole". The lower panels explicitly zoom the error axes and label
+each full/tangential error percentage. The analytical norm displayed above
+uses 256 by 256 surface quadrature; every error uses the analytical fields
+at its own sampling points. Replaying the saved archives left all CSV values
+exactly unchanged. Three focused tests passed; the PNG was visually checked.
+
 The dipole entry point runs one solve per mesh and evaluates the same nine
 directions at source distances 0.5, 1, 5, 10, and 100. The saved CPML
 grids in `far_grid_refinement/surfaces` have 128, 144, 160, 184, 208, 232,
-256, and 272 cells per axis. All use the same 128 by 128 sampling sphere.
+256, and 272 cells per axis. The spatial comparison uses 128 by 128 sphere points.
 Run `python src/fdtd/dipole_observer_sweep.py` to reconstruct the observers
-from disk. It checks the boundary-specific study's `surfaces` directory
-first, then `far_grid_refinement/surfaces`.
+from disk. It selects that angular sampling from the nested mesh directories
+in `far_grid_refinement/surfaces`. Historical flat archives are also supported.
 
 Run `python src/fdtd/fdtd_dipole_check.py --spatial-study` from the repository root in the
 sci environment. The fixed-angular CPML study writes sphere histories, observer
@@ -32,7 +54,12 @@ points during the same solve at each of the eight Yee grid sizes. Run
 has three reusable sphere archives under `dipole_angular_sweep_cpml/surfaces/`.
 Running the file without flags now selects the angular study. It compares
 the three samplings at the largest N for the same 45 observers. N=128,144,160,184
-were completed before the handoff; running the same command resumes at N=208.
+were completed before the initial handoff. The finished study now resides in
+`src/outputs/fdtd_dipole/far_grid_refinement/surfaces/` with all 24 archives,
+up to N=272. Run `python src/fdtd/plot_dipole_observer_sweep.py` to generate
+the spatial, angular and pulse figures in the adjacent `observer_plots/` directory.
+Use `--grids 128 208 272` or set `SELECTED_N` in the plotting file to compare
+a subset. The three-grid results are in `observer_plots/N128_208_272/`.
 
 ## Gaussian smoothing and sphere convergence (2026-12-04)
 

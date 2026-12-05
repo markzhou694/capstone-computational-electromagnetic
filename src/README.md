@@ -566,9 +566,30 @@ On every Yee grid the same field update supplies all three samplings in
 sphere points. Under `src/outputs/fdtd_dipole/dipole_angular_sweep_cpml/`,
 `surfaces/N<N>/` contains one NPZ per sampling with full Cartesian E and H
 of shape `(number_of_times, N_theta*N_phi, 3)`. Rerunning the command reuses
-completed, matching sets. The largest N supplies the five-distance,
-nine-direction comparison in `finest_N<N>/angular_errors.pdf`.
+completed, matching sets. The default run stops after saving sphere histories.
+The separate plotting entry compares angular samplings at the largest selected N.
+`sphere_exact_N<N>.pdf` shows the area-weighted surface norms over time and
+the relative space-time errors of E, H and their tangential components. Each
+sampling is compared with the exact dipole at its own points and saved times.
+The matching CSV stores error fractions; the figure shows percentages.
 `angular_errors.csv` stores the relative time-L2 errors as fractions.
+
+To regenerate the figures for the completed run, execute
+`python src/fdtd/plot_dipole_observer_sweep.py` from the repository root.
+It reads the recording entry's `dipole_angular_sweep_<method>/surfaces/N*/` under `src/outputs/fdtd_dipole/`,
+compares the Yee grids at fixed 128 by 128 sampling, and compares all three
+sphere samplings at the finest N. The PDFs, PNGs, and error/order tables go in
+the selected study's `observer_plots/` folder. Use `--input-dir` or set `DATA_DIR` to select the older `far_grid_refinement` study. The pulse/tail plots use direction 1
+at every distance; set `PULSE_DIRECTIONS = None` in the plotting file for all nine.
+Matching observer waveforms are reused on subsequent runs. To plot another saved
+study, pass its directory with `--input-dir`.
+
+Set `SELECTED_N = (128, 208, 272)` at the top of the plotting file or pass
+`--grids 128 208 272`. The command line overrides the file setting.
+`None` uses all saved grids. A selection gets its own output directory,
+for example `observer_plots/N128_208_272/`. Spatial orders use the
+selected grids; the distance and angular plots use the largest selected N.
+For a single grid, an order estimate is unavailable.
 
 The same ideal point-dipole moment supplies both numerical current and exact
 reference fields. On each electric component's own staggered grid:
@@ -669,39 +690,76 @@ time-coverage checks. Centered-dipole success alone does not test higher modes.
 
 ## Variable-dielectric sphere self-convergence
 
-Run `python src/fdtd/nonuniform_sphere_convergence.py`. It reads the actual
-`fdtd_3d.get_simulation_settings()` and calls `fdtd_3d.configure_grid(apply=False)`.
-No independent medium, dipole, domain or timestep settings are substituted.
-This entry explicitly invokes automatic grid sizing regardless of AUTO_GRID.
-Change epsilon/mu/custom_current, box, CFL, time and PML in fdtd_3d.py; change
-spectral energy and phase tolerance in freq.py. NX/NY/NZ remain minimum counts.
-Current saved SPHERE_EPSILON=1 makes the active example homogeneous; set it to
-1.2 for a weak dielectric contrast. This test never silently changes materials.
+Run from the repository root in the sci environment:
 
-Base counts from the shared plan round UP to even values. The entry setting
-REFINEMENT_RATIO=1.25 targets interior counts M0,1.25*M0,1.25**2*M0, rounding
-up to even counts. The physical region and extraction sphere stay fixed. PML
+```sh
+python src/fdtd/nonuniform_sphere_convergence.py --plan-only
+python src/fdtd/nonuniform_sphere_convergence.py
+python src/fdtd/nonuniform_sphere_convergence.py --plot-only
+```
+
+Edit the Run settings at the top of this file, then click Run. The default `T_END = "auto"` uses
+the pulse duration plus (extraction radius + source radius) / slowest speed
+plus the optional `TAIL_TIME`. This estimates a straight-path window for the
+direct pulse. Multiply scattered signals can arrive later. A numeric `T_END`
+sets the duration explicitly and `None` inherits `fdtd_3d.T_END`. The solver records every time step
+from zero through the selected end time. Optional `MAX_DT` caps the time
+step within the CFL limit. The default material is the donut and the
+Gaussian widths are 0 and 0.01.
+Both cases use radius 0.48 and four meshes at target ratio 1.2. The shared
+base count is the larger of the two automatic estimates, rounded up to even.
+The default preview and replay select that same pair. Each uses the
+source, material parameters, domain and absorber in
+`fdtd_3d.py` and the spectral and phase settings in `freq.py`. Each solve
+records full E and H at every time on three angular grids (64, 128 and 256
+points per angular coordinate). Choose a single case with
+`--materials graded_ellipsoid`, change the physical smoothing width with
+`--sigma 0.01`, or run the sharp-interface control with `--sigma 0`.
+Use the same case and sigma when selecting saved data for `--plot-only`.
+The original single-sampling workflow is available with `--n-theta 48 --n-phi 48`.
+
+Each material study saves a 3D preview beside its `study.json` before time
+stepping. The two panels show the raw permittivity and the permittivity used
+by the solver, sampled on the same base-grid Ex edges. To preview the current
+`fdtd_3d.py` settings on their own, run `python src/fdtd/plot_gaussian_epsilon.py`.
+The standalone preview uses the current material, smoothing width and Yee grid
+and saves PNG/PDF under `src/outputs/gaussian_epsilon/`.
+For a graded dielectric ring, use `--materials donut` in the study or
+`--shape donut` in the preview. The contrast decreases quadratically with
+distance from the tube centerline, reaching half the centerline contrast
+just inside the interface. Its major radius and tube radius are
+two thirds and one third of `SPHERE_RADIUS`, respectively.
+
+The planner rounds the base counts up to even values. For a successive
+refinement factor r (default 1.2, adjustable with `--refinement-ratio`),
+the four inner counts target M0, r*M0, r²*M0 and r³*M0 and round up to even counts.
+Use `--levels 3` for a three-grid material study. Set `--base-cells 192` in
+both donut runs to keep their spacings identical. With `--refinement-ratio 1.2`
+that explicit base gives 192, 234, 280 and 334 total cells per axis.
+The physical region and extraction sphere stay fixed across the grids. PML
 extends to whole cells with thickness at least the original value; outer PEC
 walls may move by less than one refined cell relative to the base walls.
 Actual total cell counts, spacings, bounds and PML thicknesses are printed and
 saved. They need not be exact multiples of the base total count.
 
-All three runs use the same timestep satisfying the finest CFL limit, including
+All levels use the same timestep satisfying the finest CFL limit, including
 material speed checks on every mesh. This measures spatial self-convergence at
 fixed dt with identical sampling times and no temporal interpolation. Sphere
-center/radius/counts still follow field_extraction and the shared source.
+center follows the source. Use `--radius` to prescribe a common safe radius.
 
-For actual h0>h1>h2, solve
-D1/D2=(h0**p-h1**p)/(h1**p-h2**p), where D1=||F0-F1|| and D2=||F1-F2||.
-Use the continuous p=0 ratio limit to avoid a spurious root. Positive finite p
-allows the conditional finest spatial-error estimate
-D2/(((h1/h2)**p-1)*||F2||). Nonpositive/undefined order gives no estimate.
-Both relative differences use the same finest-field denominator. Common time
+All adjacent differences use the finest field's space-time norm as their common denominator.
+The sphere_difference plot shows peak-normalized differences versus time. The
+separate sphere_order plot compares measured space-time differences with a dashed
+second-order slope guide against the coarser spacing of each pair. The guide
+scales as h squared and is offset vertically for visibility. No order is fitted.
+Each angular output folder also stores `convergence_data_<setup>_<meshes>.npz` with the actual
+mesh counts, spacings, times, labeled metrics and all plotted time curves. Common time
 error is not estimated; interface/source errors and changing discrete PML
 absorption can affect the observed rate. No total-error guarantee is made.
 
 The extraction radius now has an enforced geometry collar. With source center
-c, set b=max(CUSTOM_RADIUS, norm(SPHERE_CENTER-c)+SPHERE_RADIUS), delta equal
+c, set b=max(CUSTOM_RADIUS, norm(SPHERE_CENTER-c)+SPHERE_RADIUS+reach),
+where reach is the maximum distance to a Gaussian stencil corner. Set delta equal
 to the largest mesh cell diagonal, and d the nearest physical-wall distance.
 Require b+delta<R<d-delta. RADIUS=None chooses R=(b+d)/2; invalid manual radii
 or no available gap abort before solving. All grids use this same radius.
@@ -713,10 +771,35 @@ Saved NPZ records include enclosed_radius/stencil_collar/radius_min/radius_max.
 The phase planner continues using freq.py's configured propagation distance;
 the geometry collar is a separate interpolation safeguard, not a phase bound.
 
-Outputs in src/outputs/nonuniform_sphere_convergence/: per-grid NPZ histories,
-configuration source snapshots, convergence.csv, and two PNG/PDF figure pairs.
-Four updated tests verify the shared planner/routing, fixed physical bounds,
-PML cell rounding, common times, native interpolation, unequal-ratio orders and
-output generation. Three real one-step solves on 24/32/38 grids passed with
-temporary epsilon contrast1.2. No production refinement experiment was run;
-saved fdtd_3d settings remain unchanged.
+The one-click study writes under
+`src/outputs/nonuniform_sphere_convergence/donut_4levels/donut/sigma_<width>/`.
+New setups get a `run_N<base>_eps<value>_<hash>/` subdirectory. The hash covers
+the complete archived configuration. A matching older setup resumes in its
+original directory. Plot-only mode replays the latest matching completed setup for the requested
+material, smoothing width and angular grids. Each `surfaces/N*/` folder
+contains one compressed NPZ per angular grid,
+for example `sphere_donut_eps5_sigma0.01_R0.48_J0_0_1_cpml_T2_theta128_phi128_N192.npz`.
+The name records the material, prescribed material permittivity parameter,
+smoothing width, extraction radius, configured current direction, absorber,
+end time, angular counts and Yee mesh. Replay reads the archived settings
+and also accepts the earlier `sphere_N192_theta128_phi128.npz` naming.
+The archives store E and H as (time, point, xyz), times, sphere points, normals,
+area weights and the grid and material setup. Completed meshes are reused on
+restart. The `theta*_phi*/` folders contain `convergence_<setup>_<meshes>.csv` and the
+`sphere_difference`, `sphere_order`, `convergence_comparison` and `tangential_map_N*_N*` plots (PDF and PNG).
+The map uses the two finest Yee grids at the peak of the fine-grid surface
+norm of tangential E. Its title gives the recorded polar and azimuthal sample counts.
+Open `latest/theta256_phi256/tangential_map.png` or the matching PDF under the
+material and smoothing-width folder for the current figure. A successful study or
+replot replaces these files in place. Each angular sampling has its own folder.
+
+To rebuild the Chapter 6 presentation figures, run
+`python src/fdtd/plot_dipole_chapter6.py` or
+`python src/fdtd/plot_dipole_observer_sweep.py --chapter6`.
+The chapter script uses `SELECTED_N` from `dipole_observer_sweep.py`.
+Edit `DISTANCES` and the one-based `DIRECTION` in the chapter script to change
+the observer comparison. The sphere plot uses relative area- and time-integrated
+vector errors and a second-order slope guide. Observer orders use full-vector
+time-L2 errors. The chapter includes the sphere convergence, observer convergence,
+and two pulse-error figures.
+PNG and PDF figures are written to `src/outputs/presentation/chapter6/`.

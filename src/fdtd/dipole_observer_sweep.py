@@ -1,18 +1,23 @@
 """Evaluate the exact and reconstructed dipole fields at several distances and directions.
 
-Running this file replays the archives in the boundary-specific study's
-surfaces directory, falling back to far_grid_refinement/surfaces. Pass --distances or
---surface-files to select other observers or grids. Distances are measured
+Running this file replays one fixed angular sampling across the saved Yee grids.
+Pass --study-dir to choose a surface study, --surface-files to select individual
+archives, or --distances to select other observers. Distances are measured
 from the source center in solver units. Use --plot-only to redraw saved
 observer waveforms. Run fdtd_dipole_check.py to record new sphere fields.
 """
 
 import argparse
 from pathlib import Path
+import re
 import numpy as np
 
 import fdtd_dipole_check as dipole
-from plot_dipole_observer_sweep import plot_results, load_results, study_output_dir
+from plot_dipole_observer_sweep import plot_results, load_results, selected_counts, study_output_dir
+
+
+# Click Run to replay these Yee grids (cells per axis). Use 208 for one grid or None for all.
+SELECTED_N = (128, 160, 232, 272 )
 
 
 def unit_directions(directions):
@@ -149,40 +154,103 @@ def run_observer_sweep(output_dir=None, *, surface_files=None, distances=None):
     return results
 
 
-def saved_surface_files():
-    """Find completed archives in one refinement study without planning a new grid."""
-    study = dipole.refinement_output_dir()
-    directories = (study / "surfaces", study.parent / "far_grid_refinement" / "surfaces")
+def nested_surface_groups(study_dir):
+    """Index completed surfaces/N*/sphere_N*_theta*_phi*.npz by N and (theta, phi) counts."""
+    directory = Path(study_dir)
+    if (directory / "surfaces").is_dir():
+        directory = directory / "surfaces"
+    groups = {}
+    for path in directory.glob("N*/sphere_N*_theta*_phi*.npz"):
+        match = re.fullmatch(r"sphere_N(\d+)_theta(\d+)_phi(\d+)\.npz", path.name)
+        if match is None or not path.is_file():
+            continue
+        n, theta, phi = map(int, match.groups())
+        if path.parent.name != f"N{n}":
+            raise ValueError(f"Yee grid in filename does not match its directory: {path}")
+        sampling = theta, phi
+        group = groups.setdefault(n, {})
+        if sampling in group:
+            raise ValueError(f"Duplicate {sampling} sphere archives at N={n} in {directory}")
+        group[sampling] = path
+    return dict(sorted(groups.items()))
+
+
+def fixed_sampling_files(groups):
+    """Select the spatial study's angular sampling from each supplied Yee grid."""
+    sampling = dipole.REFINEMENT_N_THETA, dipole.REFINEMENT_N_PHI
+    missing = [n for n, files in groups.items() if sampling not in files]
+    if missing:
+        raise ValueError(f"Missing sphere sampling {sampling} at N={missing}")
+    return [files[sampling] for files in groups.values()]
+
+
+def saved_surface_files(directory=None, grids=None):
+    """Select the requested Yee grids before loading any saved field histories."""
+    if directory is None:
+        study = dipole.refinement_output_dir()
+        far = study.parent / "far_grid_refinement" / "surfaces"
+        # The finished nested study has a fixed location independent of the solver's absorber.
+        nested_dirs = (far, study / "surfaces")
+        directories = (study / "surfaces", far)  # Historical flat-file lookup order.
+    else:
+        directory = Path(directory)
+        nested_dirs = (directory,)
+        directories = (directory / "surfaces" if (directory / "surfaces").is_dir() else directory,)
+    for folder in nested_dirs:
+        groups = nested_surface_groups(folder)
+        if groups:
+            counts = selected_counts(grids, groups)
+            print(f"Available N: {list(groups)}. Selected N: {counts}.")
+            return fixed_sampling_files({n: groups[n] for n in counts})
     for directory in directories:
         files = sorted(directory.glob("sphere_N*_theta*_phi*.npz"))
         if files:
+            by_n = {}
+            for path in files:
+                n = int(path.stem.split("_")[1][1:])
+                by_n.setdefault(n, []).append(path)
+            counts = selected_counts(grids, by_n)
+            print(f"Available N: {sorted(by_n)}. Selected N: {counts}.")
+            files = [path for n in counts for path in by_n[n]]
             angular_grids = {path.stem.partition("_theta")[2] for path in files}
             if len(angular_grids) > 1:
                 raise ValueError(f"Multiple angular grids in {directory}. "
                                  "Select one set with --surface-files.")
             print(f"Replaying {len(files)} saved sphere archives from {directory}", flush=True)
             return files
-    raise FileNotFoundError(f"No saved sphere archives in {directories[0]} or {directories[1]}. "
-                            "Use --surface-files to select archives stored elsewhere.")
+    raise FileNotFoundError(f"No saved sphere archives in {', '.join(map(str, directories))}. "
+                            "Use --study-dir or --surface-files to select another location.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--surface-files", nargs="+", type=Path)
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--surface-files", nargs="+", type=Path)
+    sources.add_argument("--study-dir", type=Path, help="study directory or its surfaces subdirectory")
+    parser.add_argument("--grids", nargs="+", type=int, metavar="N",
+                        help="override SELECTED_N, e.g. --grids 128 208")
     parser.add_argument("--distances", nargs="+", type=float)
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--plot-only", action="store_true")
     args = parser.parse_args()
+    grids = SELECTED_N if args.grids is None else args.grids
     if args.plot_only:
         output_dir = args.output_dir or dipole.refinement_output_dir()
-        results = load_results(output_dir, include_histories=True)
+        results = load_results(output_dir, include_histories=True, grids=grids)
         save_tables(results, output_dir)
         plot_results(results, output_dir)
         print(f"Saved observer plots to {output_dir}", flush=True)
         return
     files = args.surface_files
     if files is None:
-        files = saved_surface_files()
+        files = saved_surface_files(args.study_dir, grids)
+    elif args.grids is not None:
+        by_n = {}
+        for path in files:
+            with np.load(path, allow_pickle=False) as archive:
+                n = int(archive["grid_n"])
+            by_n.setdefault(n, []).append(path)
+        files = [path for n in selected_counts(args.grids, by_n) for path in by_n[n]]
     run_observer_sweep(args.output_dir, surface_files=files, distances=args.distances)
 
 

@@ -110,12 +110,20 @@ def main():
     record(SRC/'fdtd'/'fdtd_3d.py',[path]);record(SRC/'fdtd'/'freq.py',[])
     manifest['skipped'].append('Volume-field snapshots/animations and PML final slices: '
                                'raw volume/frame data are not archived; styles apply on next run.')
+    # Chapter 6 figures are rebuilt separately from the selected dipole archives.
+    chapter = destination / 'chapter6'
+    for pattern in ('sphere_convergence.pdf', 'convergence_near_far.pdf', 'direction*_d*.pdf'):
+        for pdf in sorted(chapter.glob(pattern)):
+            if pdf.with_suffix('.png').is_file():
+                for suffix in ('.pdf', '.png'):
+                    manifest['figures'].append(str(pdf.with_suffix(suffix).relative_to(destination)))
     (destination/'manifest.json').write_text(json.dumps(manifest,indent=2)+'\n')
     (destination/'README.md').write_text('''# Presentation figures
 
 White-background, 300 dpi PNG and vector PDF versions. Use PDF in LaTeX and
 PNG in slides. All coordinates, times and frequencies use solver units.
 
+- [Chapter 6](chapter6/): dipole convergence on the sphere, convergence across observation distances, and pulse errors. Rebuild with `python src/fdtd/plot_dipole_chapter6.py`.
 - sphere_verification: active convergence sweep, peak-normalized sphere errors,
   and its sampling geometry. Error fractions are displayed as percent.
 - analytic_dipole: exact surface data -> direct integral vs exact exterior field.

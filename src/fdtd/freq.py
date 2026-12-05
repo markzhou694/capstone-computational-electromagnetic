@@ -14,14 +14,14 @@ from yee_solver import sample_material
 from plot_fields import save_current_spectrum
 
 
-DT = 0.00001       # FFT sampling interval only; independent of the FDTD timestep.
+DT = 0.0001       # FFT sampling interval only; independent of the FDTD timestep.
 END_TIME = None   # None uses fdtd_3d.T_END; increase to include the full pulse.
 F_MAX = 30.0      # Plot up to this frequency; None displays the full spectrum.
 ZERO_PADDING = 16  # Densifies plotted frequencies; does not improve resolution.
-ENERGY_FRACTION = 0.99  # Retain 99.99% of the resolved signal's spectral energy.
+ENERGY_FRACTION = 0.99# Fraction of spectral energy to retain (0.99 means 99%).
 
 # Grid-spacing estimate: local material speeds, cubic Yee grid, axis propagation.
-PHASE_TOL_DEG =0.5        # Allowed accumulated phase error, in degrees.
+PHASE_TOL_DEG = 1.8     # Allowed accumulated phase error, in degrees.
 PROPAGATION_DISTANCE = 0.325  # Travel inside FDTD to the extraction surface.
 # Speeds come from epsilon/mu samples; CFL comes from fdtd_3d, not FFT's DT.
 

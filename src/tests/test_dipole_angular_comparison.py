@@ -40,6 +40,16 @@ class AngularComparisonTest(unittest.TestCase):
         np.savez(path, **archive)
         return path
 
+    def test_sphere_error_uses_vectors_and_the_exact_denominator(self):
+        with np.load(self.archive(8)) as data:
+            surface = dict(data)
+        np.testing.assert_allclose(angular.sphere_exact_metrics(surface)["relative"], 0.)
+        # A reversed field has the same magnitude at every point but a 200% vector error.
+        surface["electric"] *= -1
+        surface["magnetic"] *= 1.05
+        np.testing.assert_allclose(angular.sphere_exact_metrics(surface)["relative"],
+                                   [2., .05, 2., .05], atol=1e-13)
+
     def test_reconstruct_and_save_by_angular_size(self):
         files = [self.archive(n) for n in (16, 8)]
         output = self.folder / "angular"
@@ -63,6 +73,23 @@ class AngularComparisonTest(unittest.TestCase):
         self.assertTrue((output / "angular_errors.pdf").is_file())
         self.assertTrue((output / "angular_errors.png").is_file())
         self.assertFalse(list(output.glob("observers_N*.npz")))
+
+        plots = self.folder / "figures"
+        with patch.object(angular.sweep, "evaluate_observers", side_effect=AssertionError):
+            redrawn = angular.redraw_angular_comparison(output, plots, surface_files=files)
+        self.assertEqual([int(r["n_theta"]) for r in redrawn], [8, 16])
+        self.assertEqual((plots / "angular_errors.csv").read_bytes(),
+                         (output / "angular_errors.csv").read_bytes())
+        self.assertTrue((plots / "angular_errors.pdf").is_file())
+        with self.assertRaisesRegex(FileNotFoundError, "Missing angular observer archive"):
+            angular.redraw_angular_comparison(output, plots, surface_files=[*files, self.archive(4)])
+        saved_path = output / "angular_observers_N48_theta8_phi8.npz"
+        with np.load(saved_path) as data:
+            changed = dict(data)
+        changed["moment"] = -changed["moment"]
+        np.savez(saved_path, **changed)
+        with self.assertRaisesRegex(ValueError, "Different moment"):
+            angular.redraw_angular_comparison(output, plots, surface_files=files)
 
     def test_reject_mismatched_runs_before_loading_fields(self):
         first = self.archive(8)

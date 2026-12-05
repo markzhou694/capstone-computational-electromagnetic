@@ -69,9 +69,13 @@ class DipoleSurfaceSamplingsTest(unittest.TestCase):
                             EXTRA_DIRECTIONS=(), RANDOM_DIRECTION_COUNT=0):
             output = Path(temp)
             with patch.object(dipole, "timed_solve", wraps=dipole.timed_solve) as solve:
-                results = dipole.run_angular_study(output, distances=(.5,))
+                dipole.cli(["--output-dir", str(output)])
             self.assertEqual([call.kwargs["cells"] for call in solve.call_args_list],
                              [(24, 24, 24), (26, 26, 26)])
+            self.assertFalse(list(output.rglob("*.pdf")))
+            self.assertFalse(list(output.rglob("*observers*.npz")))
+            with patch.object(dipole, "timed_solve", side_effect=AssertionError("Repeated Yee solve")):
+                results = dipole.run_angular_study(output, distances=(.5,))
             for n in (24, 26):
                 directory = output / "surfaces" / f"N{n}"
                 self.assertEqual({p.name for p in directory.iterdir()},

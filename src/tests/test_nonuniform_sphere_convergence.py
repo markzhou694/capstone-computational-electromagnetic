@@ -11,10 +11,12 @@ import nonuniform_sphere_convergence as study
 
 class SharedConvergenceTests(unittest.TestCase):
     def setUp(self):
-        # These coarse-grid fixtures use the sharp dielectric interface.
-        smoothing = patch.object(study.fdtd_3d, "EPSILON_SMOOTHING_SIGMA", 0.0)
-        smoothing.start()
-        self.addCleanup(smoothing.stop)
+        # Mesh expectations below use a sharp sphere and a 1.25 refinement ratio.
+        for setting in (patch.multiple(study.fdtd_3d, MATERIAL_SHAPE="sphere",
+                                       EPSILON_SMOOTHING_SIGMA=0.0),
+                        patch.object(study, "REFINEMENT_RATIO", 1.25)):
+            setting.start()
+            self.addCleanup(setting.stop)
 
     def plan(self):
         with patch.multiple(study.fdtd_3d,NX=32,NY=32,NZ=32,SPHERE_EPSILON=1.2),patch.object(study.freq,'PHASE_TOL_DEG',180):
@@ -58,6 +60,14 @@ class SharedConvergenceTests(unittest.TestCase):
             expected=np.broadcast_to((points[:,0]+2*points[:,1]+3*points[:,2])[None,:,None],result['E'].shape)
             np.testing.assert_allclose(result['E'],expected,atol=1e-14)
             np.testing.assert_allclose(result['H'],expected,atol=1e-14)
+
+    def test_auto_window_uses_source_extent_slowest_speed_and_tail(self):
+        with patch.multiple(study, T_END="auto", TAIL_TIME=0.25):
+            plan = self.plan()
+        expected = (study.fdtd_3d.CUSTOM_DURATION
+                    + (plan['radius'] + study.fdtd_3d.CUSTOM_RADIUS) * np.sqrt(1.2) + 0.25)
+        self.assertAlmostEqual(plan['settings']['end_time'], expected)
+        self.assertAlmostEqual(plan['steps'] * plan['dt'], expected)
 
     def test_order_with_unequal_ratios(self):
         h=np.array([1.,.81,.63])
@@ -130,13 +140,15 @@ class SharedConvergenceTests(unittest.TestCase):
                         pml_cells=mesh['pml_cells'])
         with tempfile.TemporaryDirectory() as tmp,patch.object(study,'OUTPUT_DIR',Path(tmp)),patch.object(study,'configure_grid',return_value=plan),patch.object(study,'run_level',fake_level):
             _,table=study.main()
-            np.testing.assert_allclose(table[:,4],2.,atol=1e-10)
+            self.assertEqual(table.shape, (4,4))
             h0,h1,h=[m['spacing'][0] for m in plan['meshes']]
             np.testing.assert_allclose(table[:,2]/table[:,3],(h0*h0-h1*h1)/(h1*h1-h*h),atol=1e-10)
-            np.testing.assert_allclose(table[:,5],h*h/(1+h*h),atol=1e-12)
-            self.assertEqual(len(list(Path(tmp).glob('*.npz'))),3)
-            self.assertEqual(len(list(Path(tmp).glob('*.pdf'))),2)
-            with np.load(next(Path(tmp).glob('*.npz')),allow_pickle=False) as data:
+            self.assertEqual(len(list(Path(tmp).glob('sphere_*.npz'))),3)
+            mesh_names = [study.mesh_name(mesh['cells']) for mesh in plan['meshes'][-2:]]
+            self.assertEqual({p.stem for p in Path(tmp).glob('*.pdf')},
+                             {'sphere_difference', 'sphere_order', 'convergence_comparison',
+                              'tangential_map_' + '_'.join(mesh_names)})
+            with np.load(next(Path(tmp).glob('sphere_*.npz')),allow_pickle=False) as data:
                 self.assertIn('grid_config_cutoff',data)
                 self.assertIn('physical_bounds',data)
 

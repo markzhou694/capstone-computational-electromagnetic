@@ -1,7 +1,7 @@
 """Validate Yee FDTD -> sphere E/H -> retarded integral against exact fields.
 
-Run this file to record three sphere samplings per Yee solve on all
-refinement grids and compare them at the largest N. Each grid is solved once.
+Run this file to record all sphere samplings in one Yee solve per grid.
+Run plot_dipole_observer_sweep.py separately to reconstruct observers and draw figures.
 Use --spatial-study for the fixed-angular refinement across Yee grids.
 That comparison saves convergence.pdf, distance_errors.pdf and orders.csv.
 Sphere histories are saved under surfaces/ after each solve. Reconstruct them
@@ -21,7 +21,7 @@ import numpy as np
 import fdtd_3d
 import freq
 from analytic_dipole_check import dipole_moment, dipole_fields
-from figure_style import sphere_sampling_label, boundary_label
+from plot_dipole_observer_sweep import plot_direction_errors, plot_refinement
 from field_extraction import trilinear_sampler
 from run_metrics import timed_solve
 from plot_fields import save_dipole_comparison, save_reconstruction_error
@@ -50,7 +50,7 @@ FAR_POINT = (100.0, 100.0, 100.0)  # Exact-field validation outside the FDTD box
 OBSERVER_DISTANCES = (0.5, 1.0, 5.0, 10.0, 100.0)  # Radii measured from CENTER.
 # Additional observation directions used at every radius.
 EXTRA_DIRECTIONS = ((2, 3, 1), (3, -2, 1))
-RANDOM_DIRECTION_COUNT = 6   # Set to zero to run only the prescribed observers.
+RANDOM_DIRECTION_COUNT = 3   # Set to zero to run only the prescribed observers.
 RANDOM_DIRECTION_SEED = 2026
 N_THETA = 1024              # Sphere integration counts; independent of GRID_N.
 N_PHI = 1024
@@ -445,61 +445,6 @@ def main(output_dir=None):
     return far
 
 
-def medium_label(result):
-    epsilon, mu = float(result["epsilon"]), float(result["mu"])
-    if epsilon == mu:
-        return rf"$\varepsilon=\mu={epsilon:g}$ on $\mathbb{{R}}^3$"
-    return rf"$\varepsilon={epsilon:g},\ \mu={mu:g}$ on $\mathbb{{R}}^3$"
-
-
-def plot_refinement(results, output_dir):
-    """Plot saved refinement results with separate scales for the pulse and the residual tail."""
-    import matplotlib.pyplot as plt
-    from figure_style import COLORS, SCIENTIFIC_STYLE, save_figure
-
-    first = results[0]
-    pulse_end = float(first["pulse_duration"])
-    sampling = [sphere_sampling_label(result, show_total=False) for result in results]
-    common_sampling = all(label == sampling[0] for label in sampling)
-    with plt.rc_context(SCIENTIFIC_STYLE):
-        fig, axes = plt.subplots(2, 2, figsize=(9, 5.4), sharex="row",
-                                 sharey="row", layout="constrained")
-        for i, result in enumerate(results):
-            arrival = result["distance"] * np.sqrt(result["epsilon"] * result["mu"])
-            time = result["times"] - arrival
-            tail = time >= pulse_end + TAIL_DELAY
-            legend_label = rf"$N={int(result['grid_n'])}$"
-            if not common_sampling:
-                legend_label += " | " + (sampling[i] or "Sphere sampling unavailable")
-            for column, field in enumerate(("E", "H")):
-                error = 100 * result["peak_normalized_" + field]
-                style = dict(color=COLORS[i % len(COLORS)],
-                             linestyle=("-", "--", ":")[i % 3],
-                             label=legend_label)
-                pulse = (time >= -0.05) & (time <= pulse_end + 0.05)
-                axes[0, column].plot(time[pulse], error[pulse], **style)
-                axes[1, column].plot(time[tail] - pulse_end, error[tail], **style)
-        for column, field in enumerate(("E", "H")):
-            overview, tail_ax = axes[:, column]
-            overview.axvline(pulse_end, color="gray", lw=.8, label="Exact pulse ends")
-            overview.set(title=rf"$\mathbf{{{field}}}$", xlabel="Time since arrival", ylim=(0, None))
-            tail_ax.set(xlabel="Time after pulse", ylim=(0, None), xlim=(TAIL_DELAY, None))
-            for ax in (overview, tail_ax):
-                ax.grid(axis="y")
-        axes[0, 0].set_ylabel("Pulse error (%)")
-        axes[1, 0].set_ylabel("Residual amplitude (%)")
-        handles, labels = axes[0, 0].get_legend_handles_labels()
-        fig.legend(handles, labels, loc="outside lower center", ncol=4 if common_sampling else 2)
-        point = ",".join(f"{value:g}" for value in first["point"])
-        details = [rf"$\mathbf{{x}}_{{\rm obs}}=({point})$", medium_label(first), boundary_label(first)]
-        if common_sampling and sampling[0]:
-            details.append(sampling[0])
-        fig.suptitle("Reconstruction error during and after the pulse\n" + "    ".join(details))
-        paths = save_figure(fig, Path(output_dir) / "refinement.pdf", show_material=False)
-        plt.close(fig)
-    return paths
-
-
 def estimate_order(spacings, errors):
     """Fit log(error) = log(C) + p log(h) over the entire refinement sweep."""
     h = np.asarray(spacings, dtype=float)
@@ -517,56 +462,6 @@ def random_directions(count, seed):
     return vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
 
 
-def plot_direction_errors(results_by_point, directions, output_dir, *, random_seed=None):
-    """Plot errors against N, label unit directions, and save fitted orders."""
-    import matplotlib.pyplot as plt
-    from figure_style import COLORS, SCIENTIFIC_STYLE, save_figure
-
-    first = results_by_point[0][0]
-    order_rows = []
-    legend_labels = []
-    with plt.rc_context(SCIENTIFIC_STYLE):
-        legend_rows = (len(directions) + 2) // 3
-        fig, axes = plt.subplots(1, 2, figsize=(8, 3.8 + 0.55 * (legend_rows - 1)), sharey=True,
-                                 layout="constrained")
-        for i, (direction, results) in enumerate(zip(directions, results_by_point)):
-            counts = [result["grid_n"] for result in results]
-            spacings = [result["h"] for result in results]
-            unit_direction = np.asarray(direction) / np.linalg.norm(direction)
-            label = "(" + ", ".join(f"{v:.3f}" for v in unit_direction) + ")"
-            orders = []
-            for ax, field in zip(axes, ("E", "H")):
-                errors = np.array([result["relative_time_l2_" + field] for result in results])
-                orders.append(estimate_order(spacings, errors))
-                ax.plot(counts, 100 * errors, color=COLORS[i % len(COLORS)],
-                        marker=("o", "s", "^")[i % 3], linestyle=("-", "--", ":")[i % 3],
-                        markerfacecolor="none", label=label)
-            p_e, p_h = [f"{p:.2f}" if np.isfinite(p) else "n/a" for p in orders]
-            legend_labels.append(f"{label}\n" + rf"$p_E={p_e},\ p_H={p_h}$")
-            print(f"Far-field order {label}: p_E={p_e}, p_H={p_h}")
-            order_rows.append([*direction, min(counts), max(counts), len(counts), *orders])
-        for ax, field in zip(axes, ("E", "H")):
-            ax.set(title=rf"$\mathbf{{{field}}}$", xlabel=r"$N$",
-                   xticks=counts, ylim=(0, None))
-            ax.grid(axis="y")
-        axes[0].set_ylabel(r"Relative time-$L^2$ error (%)")
-        fig.legend(axes[0].lines, legend_labels, loc="outside lower center",
-                   ncol=min(3, len(directions)), title="Observation direction")
-        details = [medium_label(first), sphere_sampling_label(first, show_total=False), boundary_label(first)]
-        title = "Far-field convergence along observation directions"
-        if random_seed is not None:
-            title = "Far-field convergence along random directions"
-            details.append(f"seed {random_seed}")
-        fig.suptitle(title + "\n"
-                     + "    ".join(filter(None, details)), fontsize=13)
-        paths = save_figure(fig, output_dir / "direction_errors.pdf", show_material=False)
-        plt.close(fig)
-    np.savetxt(output_dir / "direction_orders.csv", order_rows, delimiter=",", comments="",
-               header="dir_x,dir_y,dir_z,N_coarsest,N_finest,n_grids,p_E,p_H",
-               fmt=["%.12g"] * 3 + ["%d"] * 3 + ["%.12g"] * 2)
-    return paths
-
-
 def refinement_grid_counts():
     """Return cells per axis after adding the refinement offsets to the base grid."""
     base_count = configure_grid(BOX_HALF_WIDTH)["cells"][0] if GRID_N is None else GRID_N
@@ -579,17 +474,20 @@ def refinement_output_dir():
     return study_output_dir(PML_TYPE)
 
 
-def run_angular_study(output_dir=None, *, distances=None):
-    """Record all angular histories together on every Yee grid, then compare at max(N)."""
-    from dipole_angular_comparison import compare_angular_surfaces
+def angular_study_dir(method=None):
+    """Data directory shared by the dipole recording and plotting entries."""
+    method = PML_TYPE if method is None else method
+    return Path(__file__).resolve().parents[1] / "outputs/fdtd_dipole" / f"dipole_angular_sweep_{method}"
 
+
+def record_angular_study(output_dir=None):
+    """Record or resume sphere histories on every configured Yee grid."""
     counts = sorted(refinement_grid_counts())
-    output = (refinement_output_dir().parent / f"dipole_angular_sweep_{PML_TYPE}"
-              if output_dir is None else Path(output_dir))
+    output = angular_study_dir() if output_dir is None else Path(output_dir)
     surfaces = output / "surfaces"
     surfaces.mkdir(parents=True, exist_ok=True)
     print(f"Angular study: Yee grids {counts}; sphere samplings {ANGULAR_SAMPLINGS}; "
-          f"comparison at N={counts[-1]}", flush=True)
+          f"saving to {surfaces}", flush=True)
     for count in counts:
         target = surfaces / f"N{count}"
         paths = [target / f"sphere_N{count}_theta{m}_phi{m}.npz" for m in ANGULAR_SAMPLINGS]
@@ -619,7 +517,16 @@ def run_angular_study(output_dir=None, *, distances=None):
             record_fdtd_samplings(count, BOX_HALF_WIDTH, ANGULAR_SAMPLINGS, batch)
             batch.rename(target)
         print(f"Completed sphere archives: {target}", flush=True)
-    return compare_angular_surfaces(paths, output / f"finest_N{counts[-1]}", distances=distances)
+    return paths
+
+
+def run_angular_study(output_dir=None, *, distances=None):
+    """Combined recording and angular comparison for existing callers."""
+    from dipole_angular_comparison import compare_angular_surfaces
+
+    output = angular_study_dir() if output_dir is None else Path(output_dir)
+    paths = record_angular_study(output)
+    return compare_angular_surfaces(paths, output / f"finest_{paths[0].parent.name}", distances=distances)
 
 
 def run_refinement(output_dir=None, *, surface_files=None):
@@ -697,7 +604,7 @@ def run_refinement(output_dir=None, *, surface_files=None):
             error = result["peak_normalized_" + field]
             row.extend((result["relative_time_l2_" + field], error[tail].max()))
         rows.append(row)
-    plot_refinement(results_by_point[0], output_dir)
+    plot_refinement(results_by_point[0], output_dir, tail_delay=TAIL_DELAY)
     groups = [(slice(None), output_dir, None),
               (slice(0, fixed_count), output_dir / "prescribed_directions", None)]
     if len(added):
@@ -725,9 +632,8 @@ def run_refinement(output_dir=None, *, surface_files=None):
 
 
 def cli(argv=None):
-    """Select the angular experiment by default, or replay supplied sphere archives."""
+    """Record surfaces by default. Explicit observer options retain the combined workflows."""
     import argparse
-    from dipole_observer_sweep import run_observer_sweep
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--surface-files", nargs="+", type=Path,
                         help="reuse saved sphere histories for exterior reconstruction")
@@ -742,9 +648,13 @@ def cli(argv=None):
     if args.angular_study and args.surface_files:
         parser.error("--angular-study resumes from its --output-dir; omit --surface-files")
     if args.spatial_study or args.surface_files:
+        from dipole_observer_sweep import run_observer_sweep
         run_observer_sweep(args.output_dir, surface_files=args.surface_files, distances=args.distances)
-    else:
+    elif args.distances is not None:
         run_angular_study(args.output_dir, distances=args.distances)
+    else:
+        record_angular_study(args.output_dir)
+        print("Sphere data ready. Run plot_dipole_observer_sweep.py to generate the figures.")
 
 
 if __name__ == "__main__":

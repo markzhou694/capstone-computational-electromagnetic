@@ -4,10 +4,12 @@ Run: python -B -m unittest discover -s src/tests -p 'test_material_functions.py'
 """
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'fdtd'))
 import yee_solver as yee
+import fdtd_3d
 
 
 def current(x, y, z, t):
@@ -29,6 +31,48 @@ class MaterialTests(unittest.TestCase):
                         end_time=0.05, time_steps=10, current_density=current)
         settings.update(extra)
         return settings
+
+    def test_donut_hole_graded_tube_and_exterior(self):
+        with patch.multiple(fdtd_3d, MATERIAL_SHAPE="donut", SPHERE_RADIUS=0.375,
+                            SPHERE_CENTER=(0.5, -0.25, 0.125), SPHERE_EPSILON=1.5,
+                            DEFAULT_EPSILON=1.0):
+            cx, cy, cz = fdtd_3d.SPHERE_CENTER
+            offset = np.array([0., 0.125, 0.25, 0.375, 0.5])
+            expected = [1., 1., 1.5, 1., 1.]
+            np.testing.assert_array_equal(fdtd_3d.epsilon(cx+offset, cy, cz), expected)
+            np.testing.assert_array_equal(fdtd_3d.epsilon(cx, cy-offset, cz), expected)
+            self.assertEqual(fdtd_3d.epsilon(cx+0.25, cy, cz+0.125), 1.)
+            self.assertEqual(fdtd_3d.epsilon(cx+0.25, cy, cz+0.0625), 1.4375)
+            self.assertEqual(fdtd_3d.epsilon(cx+0.1875, cy, cz), 1.4375)
+
+    def test_graded_ellipsoid_profile_and_interface(self):
+        with patch.multiple(fdtd_3d, MATERIAL_SHAPE="graded_ellipsoid",
+                            SPHERE_CENTER=(0.125, -0.25, 0.5), SPHERE_RADIUS=0.5,
+                            SPHERE_EPSILON=1.5, DEFAULT_EPSILON=1.0):
+            cx, cy, cz = fdtd_3d.SPHERE_CENTER
+            a, b, c = fdtd_3d.ellipsoid_semiaxes()
+            x = cx + a * np.array([0, 0.5, 0.999, 1, 1.1])
+            expected = [1.5, 1.4375, 1.5 - 0.25 * 0.999**2, 1., 1.]
+            np.testing.assert_allclose(fdtd_3d.epsilon(x, cy, cz), expected)
+            self.assertAlmostEqual(fdtd_3d.epsilon(cx, cy+b/2, cz+c/2), 1.375)
+
+    def test_graded_ellipsoid_gaussian_on_yee_coordinates(self):
+        with patch.multiple(fdtd_3d, MATERIAL_SHAPE="graded_ellipsoid",
+                            SPHERE_CENTER=(0., 0., 0.), SPHERE_RADIUS=0.25,
+                            SPHERE_EPSILON=1.5, DEFAULT_EPSILON=1.0,
+                            EPSILON_SMOOTHING_SIGMA=0.04):
+            nodes = np.linspace(-0.5, 0.5, 41)
+            centers = (nodes[1:] + nodes[:-1]) / 2
+            for axes in ((centers, nodes, nodes), (nodes, centers, nodes),
+                         (nodes, nodes, centers)):
+                xyz = np.meshgrid(*axes, indexing="ij", sparse=True)
+                raw = fdtd_3d.epsilon(*xyz)
+                smooth = fdtd_3d.smoothed_epsilon(*xyz)
+                self.assertEqual(raw.shape, smooth.shape)
+                self.assertAlmostEqual(smooth[0, 0, 0], 1.0)
+                self.assertLess(smooth.max(), raw.max())
+                self.assertGreater(smooth[raw == 1.0].max(), 1.0)
+                np.testing.assert_allclose((smooth-1).sum(), (raw-1).sum())
 
     def test_constant_functions_match_scalars(self):
         for pml in (0, 2):

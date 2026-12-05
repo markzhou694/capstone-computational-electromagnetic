@@ -1,34 +1,51 @@
-"""Sphere self-convergence for the ACTUAL fdtd_3d problem: three gently refined grids.
+"""Sphere self-convergence for the fdtd_3d problem (four grids in the material study).
 
 Material/source/box/CFL/time/PML settings come from fdtd_3d at call time.
 The base mesh comes from fdtd_3d.configure_grid (freq.py phase/spectrum settings).
 This entry explicitly requests automatic sizing, even if AUTO_GRID is False.
 No dipole source, analytic solution or independent material model is substituted.
-Run this file; physical parameters belong in fdtd_3d.py, phase tolerance in freq.py.
+Edit the Run settings below, then run this file to record and compare the sphere fields.
+Use --materials to select cases, --plan-only to preview or --plot-only to replot.
+Physical parameters belong in fdtd_3d.py, phase tolerance in freq.py.
 Use --exterior to compare the reconstructed E/H at three observers instead.
 Optional --sigma sets fdtd_3d's Gaussian width in physical length units for this run.
 """
 from pathlib import Path
 from time import perf_counter
 from importlib import import_module
+import hashlib
+import inspect
+import json
+from tempfile import TemporaryDirectory
+from shutil import copyfile
 import numpy as np
 import fdtd_3d
 import freq
 import field_extraction
 from yee_solver import solve
-from field_extraction import trilinear
 from sphere_error_analysis import sphere_quadrature
-from figure_style import scientific_plot, save_figure, COLORS, FIELD_LABELS, material_label, boundary_label
+from figure_style import scientific_plot, save_figure, COLORS, FIELD_LABELS, material_label, sphere_sampling_label
 
-REFINEMENT_RATIO = 1.05  # Targets: 1, r, r**2; actual spacings account for even rounding.
+# ===== Run settings: edit here, then click Run =====
+T_END = 2.5              # Direct-pulse estimate, or a fixed end time such as 3.0; None inherits fdtd_3d.T_END.
+TAIL_TIME = 0.0              # Extra solver time for delayed scattering when T_END is "auto".
+MAX_DT = None                # Optional time-step cap. None uses the finest mesh's CFL limit.
+RUN_MATERIAL = 'donut'       # See fdtd_3d.MATERIAL_SHAPES for the other geometries.
+RUN_SIGMAS = (0, 0.01)     # Physical smoothing widths. Use (0.01,) for one case.
+RUN_RADIUS = 0.48            # Extraction sphere radius, in solver length units.
+BASE_CELLS = None            # None selects a common base automatically, or specify an even N.
+MESH_LEVELS = 4              # 3 or 4 Yee meshes.
+REFINEMENT_RATIO = 1.2
+STUDY_ANGULAR_COUNTS = (64, 128, 256)  # Each n records an n by n sphere grid.
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1]/'outputs'/'nonuniform_sphere_convergence'
 LABELS = ('E', 'H', 'Et', 'Ht')
+STUDY_MATERIALS = ('sphere', 'ellipsoid', 'graded_ellipsoid')
 # Both modes require a homogeneous exterior around the same sampling sphere.
 exterior_materials = import_module('near-to-far-field').exterior_materials
 
 
-def refinement_meshes(settings):
+def refinement_meshes(settings, levels=3):
     """Refine the fixed physical region, extending PML to whole cells.
 
     Inner counts M=N-2*PML are refined to 2*ceil(r**level*M/2).
@@ -46,7 +63,7 @@ def refinement_meshes(settings):
     physical=bounds+np.column_stack((pml*h0,-pml*h0))
     width=physical[:,1]-physical[:,0]
     meshes=[]
-    for level in range(3):
+    for level in range(levels):
         count=2*np.ceil(REFINEMENT_RATIO**level*inner/2).astype(int)
         spacing=width/count
         # Tolerance prevents an exact integer ratio from rounding one cell up.
@@ -97,7 +114,17 @@ def choose_sampling_sphere(physical, meshes):
     return sphere
 
 
-def configure_grid():
+def simulation_settings():
+    """Read solver settings and apply the recording duration used by this study."""
+    settings = fdtd_3d.get_simulation_settings()
+    if T_END is not None and T_END != "auto":
+        settings['end_time'] = T_END
+    if not np.isfinite(settings['end_time']) or settings['end_time'] <= 0:
+        raise ValueError('T_END must be positive and finite.')
+    return settings
+
+
+def configure_grid(levels=3, base_cells=None, grid_config=None):
     """Shared spectral/phase base grid, gentle refinement, common timestep.
 
     The existing planner selects N0; even rounding never coarsens that plan.
@@ -106,13 +133,18 @@ def configure_grid():
     This tests spatial refinement at a fixed small dt. Shared temporal/PML bias
     can cancel; Richardson estimates below do NOT bound the total field error.
     """
-    settings=fdtd_3d.get_simulation_settings()
-    grid_config=fdtd_3d.configure_grid(settings,apply=False)
+    settings = simulation_settings()
+    if grid_config is None:
+        grid_config = fdtd_3d.configure_grid(settings, apply=False)
     cells=tuple(2*int(np.ceil(n/2)) for n in grid_config['cells'])
+    if base_cells is not None:
+        if base_cells % 2 or base_cells < max(cells):
+            raise ValueError(f'--base-cells must be even and at least {max(cells)} for this material.')
+        cells = (base_cells,) * 3
     pml=(fdtd_3d.pml_length_to_cells(fdtd_3d.PML_length,settings['bounds'],cells)
          if settings['pml_cells'] else 0)
     settings=dict(settings,cells=cells,pml_cells=pml)
-    meshes,physical=refinement_meshes(settings)
+    meshes,physical=refinement_meshes(settings, levels)
     sphere=choose_sampling_sphere(physical,meshes)
     center,radius=sphere['center'],sphere['radius']
     c_min,c_max=np.inf,0.0
@@ -128,10 +160,28 @@ def configure_grid():
             np.testing.assert_allclose(background, (epsilon_b, mu_b), rtol=1e-12, atol=0)
         lo,hi=freq.material_speed_bounds(settings['epsilon'],settings['mu'],mesh['bounds'],mesh['cells'])
         c_min,c_max=min(c_min,lo),max(c_max,hi)
+    if T_END == "auto":
+        if not np.isfinite(TAIL_TIME) or TAIL_TIME < 0:
+            raise ValueError('TAIL_TIME must be finite and nonnegative.')
+        # All supplied geometries have mu=1 and eps bounded by these two values.
+        # Gaussian averaging also respects that bound. Include sampled speeds
+        # in case a user-supplied material is slower on the actual Yee grids.
+        eps_bound = max(fdtd_3d.SPHERE_EPSILON, fdtd_3d.DEFAULT_EPSILON)
+        slow_speed = min(c_min, 1 / np.sqrt(eps_bound))
+        travel_time = (radius + fdtd_3d.CUSTOM_RADIUS) / slow_speed
+        settings['end_time'] = fdtd_3d.CUSTOM_DURATION + travel_time + TAIL_TIME
+        print(f"Auto end time: pulse {fdtd_3d.CUSTOM_DURATION:g} + straight-path travel "
+              f"{travel_time:.8g} (c_min={slow_speed:.8g}) + tail {TAIL_TIME:g} "
+              f"= {settings['end_time']:.8g}", flush=True)
     target=min(settings['cfl']/(c_max*np.sqrt(np.sum(m['spacing']**-2))) for m in meshes)
+    if MAX_DT is not None:
+        if not np.isfinite(MAX_DT) or MAX_DT <= 0:
+            raise ValueError('MAX_DT must be positive and finite.')
+        target = min(target, MAX_DT)
     steps=int(np.ceil(settings['end_time']/target))
     dt=settings['end_time']/steps
-    print(f'Target refinement ratio={REFINEMENT_RATIO:g}; common dt={dt:.8g}, Nt={steps}',flush=True)
+    print(f"Refinement ratio={REFINEMENT_RATIO:g}; record t=0 to {settings['end_time']:g}; "
+          f"common dt={dt:.8g}, Nt={steps}, frames={steps+1}", flush=True)
     print('Fixed physical bounds:',physical.tolist(),'; sphere radius:',radius,flush=True)
     absorber = settings.get('pml_type', 'cpml').upper() if settings['pml_cells'] else 'PEC'
     for mesh in meshes:
@@ -145,13 +195,23 @@ def configure_grid():
 
 
 def run_level(plan, level, points):
-    """Sample native Yee E/H at common times; return (Nt0+1,Q,3) histories.
+    """Return in-memory E/H histories for one arbitrary set of points."""
+    key = (1, len(points))
+    return run_level_samplings(plan, level, {key: points}, scratch=None)[key]
 
-    Uses fdtd_3d.custom_current unchanged (including its fixed spatial support).
-    H is already time-aligned by yee_solver. Only surface histories are retained.
+
+def run_level_samplings(plan, level, samplings, scratch):
+    """Record every angular grid from a single solve at this Yee resolution.
+
+    samplings maps (n_theta, n_phi) to Cartesian points of shape (Q, 3).
+    Each result contains E and time-aligned H of shape (steps+1, Q, 3).
+    A caller-owned scratch directory stores the histories as NumPy memmaps.
+    Pass None to keep small histories in memory.
     """
-    if level not in (0,1,2):
-        raise ValueError('level must be 0,1,2.')
+    if not 0 <= level < len(plan['meshes']):
+        raise ValueError('level is outside the planned mesh sequence.')
+    if not samplings:
+        raise ValueError('Provide at least one set of sample points.')
     settings=dict(plan['settings'])
     mesh=plan['meshes'][level]
     settings.update(bounds=mesh['bounds'],cells=mesh['cells'],pml_cells=mesh['pml_cells'])
@@ -162,24 +222,49 @@ def run_level(plan, level, points):
     x,y,z=nodes; xc,yc,zc=mid
     e_axes=((xc,y,z),(x,yc,z),(x,y,zc))
     h_axes=((x,yc,zc),(xc,y,zc),(xc,yc,z))
-    times,electric,magnetic=[],[],[]
+    if scratch is not None:
+        scratch = Path(scratch)
+        scratch.mkdir(parents=True, exist_ok=True)
+    times = np.empty(steps + 1)
+    histories = {}
+    samplers = {}
+    for key, points in samplings.items():
+        n_theta, n_phi = key
+        if n_theta * n_phi != len(points):
+            raise ValueError('Point count must equal n_theta * n_phi.')
+        shape = (steps + 1, len(points), 3)
+        histories[key] = {}
+        samplers[key] = {}
+        for field, axes in (('E', e_axes), ('H', h_axes)):
+            samplers[key][field] = [field_extraction.trilinear_sampler(axis, points) for axis in axes]
+            if scratch is None:
+                histories[key][field] = np.empty(shape)
+            else:
+                path = scratch / f'level{level}_theta{n_theta}_phi{n_phi}_{field}.npy'
+                histories[key][field] = np.lib.format.open_memmap(
+                    path, mode='w+', dtype=np.float64, shape=shape)
 
+    frame = 0
     def record(time,E,centers,H):
-        times.append(time)
-        electric.append(np.column_stack([trilinear(v,a,points) for v,a in zip(E,e_axes)]))
-        magnetic.append(np.column_stack([trilinear(v,a,points) for v,a in zip(H,h_axes)]))
+        nonlocal frame
+        times[frame] = time
+        for key, history in histories.items():
+            for field, components in (('E', E), ('H', H)):
+                for axis, sample in enumerate(samplers[key][field]):
+                    history[field][frame, :, axis] = sample(components[axis])
+        frame += 1
 
     # The solver calls on_progress after initialization and after every step.
     # Throttle console writes; ETA estimates time stepping + sphere sampling.
     started = last_print = 0.0
-    grid_label = f"Grid {level+1}/3 ({'x'.join(map(str,cells))})"
+    grid_label = f"Grid {level+1}/{len(plan['meshes'])} ({'x'.join(map(str,cells))})"
 
     def progress(done,total):
         nonlocal started,last_print
         now=perf_counter()
         if done==0:
             started=now
-        if done not in (0,total) and now-last_print<0.5:
+        if done not in (0,total) and now-last_print<5.0:
             return
         last_print=now
         elapsed=now-started
@@ -187,9 +272,9 @@ def run_level(plan, level, points):
         eta=f"{remaining:8.1f}s" if remaining is not None else "       --"
         filled=int(25*done/total)
         bar='#'*filled+'-'*(25-filled)
-        print(f"\r{grid_label} [{bar}] {100*done/total:5.1f}% "
+        print(f"{grid_label} [{bar}] {100*done/total:5.1f}% "
               f"{done}/{total} | elapsed {elapsed:8.1f}s | ETA {eta}",
-              end="\n" if done==total else "",flush=True)
+              flush=True)
 
     settings.update(time_steps=steps,on_frame=record,frame_every=1,on_progress=progress)
     absorber = settings.get('pml_type', 'cpml').upper() if settings['pml_cells'] else 'PEC'
@@ -200,8 +285,10 @@ def run_level(plan, level, points):
     except BaseException:
         print(flush=True)  # Keep an interruption/traceback off the progress line.
         raise
+    if frame != steps + 1:
+        raise ValueError(f'Expected {steps+1} Yee frames, received {frame}.')
     np.testing.assert_allclose(times,np.arange(plan['steps']+1)*plan['dt'],rtol=1e-13,atol=1e-14)
-    result = dict(times=np.asarray(times),E=np.asarray(electric),H=np.asarray(magnetic),
+    result = dict(times=times,
                 cells=np.asarray(cells),spacing=mesh['spacing'],bounds=mesh['bounds'],
                 dt=solution['dt'],steps=steps,pml_cells=settings['pml_cells'],
                 material_note=material_label(solution))
@@ -213,7 +300,12 @@ def run_level(plan, level, points):
     if 'epsilon_fields' in solution:
         arrays = solution['epsilon_fields']
         result['epsilon_range'] = (min(a.min() for a in arrays), max(a.max() for a in arrays))
-    return result
+    for history in histories.values():
+        if scratch is not None:
+            history['E'].flush()
+            history['H'].flush()
+        history.update(result)
+    return histories
 
 
 def space_time_norm(values, times, weights):
@@ -255,10 +347,15 @@ def observed_order(d1,d2,spacings):
     return (low+high)/2
 
 
-def compare_levels(results, normals, weights):
-    """Return four rows [D1,D2,relative_D1,relative_D2,p,estimated_relative_fine].
+def compare_levels(results, normals, weights, *, include_order_estimates=True):
+    """Each row holds adjacent differences and relative differences.
 
-    BOTH relative differences use ||F_finest||_S,t as denominator, so their ratio
+    Legacy callers may include triplet orders and a Richardson estimate.
+
+    Each level supplies E and H with shape (time, sphere point, component).
+    Memory-mapped histories can be read one frame at a time. The temporary
+    arrays scale with the number of sphere points plus the number of times.
+    All relative differences use ||F_finest||_S,t as denominator, so their ratio
     preserves the observed order. No exact field is assumed. Nonpositive order
     or zero difference makes the Richardson estimate undefined (NaN).
     """
@@ -267,71 +364,214 @@ def compare_levels(results, normals, weights):
     for result in results[1:]:
         np.testing.assert_allclose(result['times'], times, rtol=1e-13, atol=1e-14)
 
-    # Per time, store only three squared surface norms: coarse-medium,
-    # medium-fine, and the fine field used to normalize both differences.
-    squared = {label: np.empty((3, len(times))) for label in LABELS}
+    # One row per adjacent difference, plus the common finest-grid reference.
+    squared = {label: np.empty((len(results), len(times))) for label in LABELS}
     for field in ('E', 'H'):
+        histories = [level[field] for level in results]
+        shape = (len(times), len(weights), 3)
+        if any(history.shape != shape for history in histories):
+            raise ValueError(f'{field} histories must have shape {shape}.')
         for n in range(len(times)):
-            coarse, medium, fine = (level[field][n] for level in results)
-            for i, values in enumerate((coarse - medium, medium - fine, fine)):
+            for i, history in enumerate(histories):
+                values = history[n]
+                if i + 1 < len(histories):
+                    values = values - histories[i+1][n]
                 squared[field][i, n] = np.sum(weights[:, None] * values**2)
                 tangential = np.cross(normals, values)
                 squared[field + 't'][i, n] = np.sum(weights[:, None] * tangential**2)
 
     table, curves = [], []
     for label in LABELS:
-        d1, d2, reference = _integrated_surface_norm(squared[label], times)
-        rel1,rel2 = (d1/reference,d2/reference) if reference > 0 else (np.nan,np.nan)
-        order = observed_order(d1,d2,spacings)
-        estimate = rel2/np.expm1(order*np.log(spacings[1]/spacings[2])) if np.isfinite(order) and order>0 else np.nan
-        table.append([d1,d2,rel1,rel2,order,estimate])
-        peak = np.sqrt(squared[label][2].max())
-        pointwise = np.sqrt(squared[label][:2])
+        norms = _integrated_surface_norm(squared[label], times)
+        differences, reference = norms[:-1], norms[-1]
+        relative = differences/reference if reference > 0 else np.full_like(differences, np.nan)
+        row = [*differences, *relative]
+        if include_order_estimates:
+            orders = [observed_order(d1, d2, spacings[i:i+3])
+                      for i, (d1, d2) in enumerate(zip(differences, differences[1:]))]
+            order = orders[-1]
+            estimate = relative[-1]/np.expm1(order*np.log(spacings[-2]/spacings[-1])) if np.isfinite(order) and order>0 else np.nan
+            row.extend([*orders, estimate])
+        table.append(row)
+        peak = np.sqrt(squared[label][-1].max())
+        pointwise = np.sqrt(squared[label][:-1])
         curves.append(pointwise / peak if peak > 0 else np.full_like(pointwise, np.nan))
     return np.asarray(table), np.asarray(curves)
 
 
 @scientific_plot
-def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=None,
+def save_plots(times, table, curves, output_dir, *, grid_cells, spacings, material_note=None,
                epsilon_range=None, sigma=None, boundary=None):
-    """Plot differences with actual (Nx,Ny,Nz) counts, including PML cells.
-
-    grid_cells contains the coarse, medium and fine counts from run results;
-    never infer them from current settings when replotting saved experiments.
-    """
+    """Plot the measured grid differences using the saved physical spacings."""
     import matplotlib.pyplot as plt
     grid_names=[]
     for cells in grid_cells:
         nx,ny,nz=map(int,cells)
         grid_names.append(f'${nx}^3$' if nx==ny==nz else f'${nx}\\times{ny}\\times{nz}$')
-    coarse,medium,fine=grid_names
-    pair_labels=(f'{coarse} vs {medium}',f'{medium} vs {fine}')
-    absorber = boundary_label(boundary)
-    grid_note=f'Total cells: coarse {coarse}, medium {medium}, fine {fine} | {absorber}'
+    pair_labels=[f'{a} vs {b}' for a, b in zip(grid_names, grid_names[1:])]
+    pairs = len(pair_labels)
+    grid_note=f"Total cells: {', '.join(grid_names)}"
     setup = material_note or ''
     if epsilon_range is not None:
         low, high = epsilon_range
         setup = rf'$\varepsilon_{{\min}}={low:g},\ \varepsilon_{{\max}}={high:g}$'
     if sigma is not None:
         setup += rf'   Gaussian width $\sigma={sigma:g}$'
-    fig,axes=plt.subplots(2,2,figsize=(11,7),sharex=True,layout='constrained')
-    for i,ax in enumerate(axes.flat):
-        ax.plot(times,100*curves[i,0],color=COLORS[0],label=pair_labels[0])
-        ax.plot(times,100*curves[i,1],color=COLORS[1],ls='--',label=pair_labels[1])
-        ax.set_title(FIELD_LABELS[i]+rf': observed $p = {table[i,4]:.2f}$')
-        ax.set_xlabel('Time $t$ (solver units)'); ax.set_ylabel('Peak-normalized difference (%)')
-        ax.grid(True);ax.legend()
-    fig.suptitle('Field differences on the sampling sphere\n'+grid_note+'\n'+setup,fontsize=12)
-    paths=save_figure(fig,output_dir/'sphere_difference', show_material=False);plt.close(fig)
+    if isinstance(boundary, dict) and 'material_shape' in boundary:
+        shape_label = str(boundary['material_shape']).replace('_', ' ')
+        angular = rf"$N_\theta\times N_\phi={boundary['n_theta']}\times{boundary['n_phi']}$"
+        setup = f'{shape_label.capitalize()}   {angular}   {setup}'
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7), sharex=True, layout='constrained')
+    for i, ax in enumerate(axes.flat):
+        for j, label in enumerate(pair_labels):
+            ax.plot(times, 100 * curves[i, j], color=COLORS[j],
+                    linestyle=('-', '--', ':')[j], label=label)
+        ax.set_title(FIELD_LABELS[i])
+        ax.set_ylabel('Peak-normalized difference (%)')
+        ax.grid(True)
+    for ax in axes[-1]:
+        ax.set_xlabel('Time $t$ (solver units)')
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc='outside lower center', ncol=pairs)
+    fig.suptitle('Field differences on the sampling sphere\n' + grid_note + '\n' + setup,
+                 fontsize=12)
+    paths = save_figure(fig, output_dir / 'sphere_difference', show_material=False)
+    plt.close(fig)
+
+    fig, axes = plt.subplots(2, 2, figsize=(9.5, 6.8), sharex=True, layout='constrained')
+    from matplotlib.ticker import NullFormatter
+    h = np.asarray(spacings, dtype=float)
+    coarse_h = h[:-1]
+    reference = (coarse_h / coarse_h[0])**2
+    for i, ax in enumerate(axes.flat):
+        measured = 100 * table[i, pairs:2*pairs]
+        ax.plot(coarse_h, measured, 'o-', color=COLORS[0], label='Measured difference', zorder=3)
+        # Offset the guide so that parallel curves remain distinguishable.
+        positive = np.flatnonzero(np.isfinite(measured) & (measured > 0))
+        if positive.size:
+            j = positive[0]
+            guide = 1.25 * measured[j] * reference / reference[j]
+            ax.plot(coarse_h, guide, 'k--', label=r'$p=2$ reference')
+        ax.set_title(FIELD_LABELS[i])
+        ax.set_xscale('log')
+        if np.any(measured > 0):
+            ax.set_yscale('log')
+        ax.set_xticks(coarse_h, [f'{value:.4g}' for value in coarse_h])
+        ax.xaxis.set_minor_formatter(NullFormatter())
+        ax.set_ylabel(r'Relative $L^2(I\times\Gamma)$ difference (%)')
+        ax.grid(axis='y')
+    axes.flat[0].invert_xaxis()
+    for ax in axes[-1]:
+        ax.set_xlabel(r'Coarser spacing $h_i$ of each grid pair')
+    handles, labels = axes.flat[0].get_legend_handles_labels()
+    # Include the reference legend even if the first field vanishes.
+    legend = dict(zip(labels, handles))
+    for ax in axes.flat[1:]:
+        handles, labels = ax.get_legend_handles_labels()
+        legend.update(zip(labels, handles))
+    fig.legend(legend.values(), legend.keys(), loc='outside lower center', ncol=2)
+    fig.suptitle('Grid refinement on the sampling sphere\n' + grid_note + '\n' + setup,
+                 fontsize=12)
+    paths += save_figure(fig, output_dir / 'sphere_order', show_material=False)
+    plt.close(fig)
     fig,ax=plt.subplots(figsize=(7,4),layout='constrained')
     x=np.arange(4)
-    ax.bar(x-.18,100*table[:,2],.36,label=pair_labels[0],color=COLORS[0])
-    ax.bar(x+.18,100*table[:,3],.36,label=pair_labels[1],color=COLORS[1])
+    width = .76/pairs
+    for j, label in enumerate(pair_labels):
+        ax.bar(x + (j-(pairs-1)/2)*width,100*table[:,pairs+j],width,label=label,color=COLORS[j])
     ax.set_xticks(x,FIELD_LABELS);ax.set_ylabel('Relative space-time difference (%)')
     ax.legend();ax.grid(axis='y');ax.set_title('Common finest-grid normalization')
     fig.suptitle(grid_note+'\n'+setup,fontsize=10)
     paths+=save_figure(fig,output_dir/'convergence_comparison', show_material=False);plt.close(fig)
     return paths
+
+
+@scientific_plot
+def save_tangential_map(coarse, fine, normals, weights, directory, sigma, amplitude=None):
+    """Map both tangential fields at the fine-grid peak of the surface electric norm."""
+    import matplotlib.pyplot as plt
+
+    n_theta, n_phi = int(fine['n_theta']), int(fine['n_phi'])
+    coarse_n, fine_n = (mesh_name(level['cells'])[1:] for level in (coarse, fine))
+    radius = float(fine['radius'])
+    material = str(fine.get('material_shape', '')).replace('_', ' ').capitalize()
+    electric = fine['E']
+    norm_squared = []
+    for frame in electric:
+        tangent = np.cross(normals, frame)  # Same magnitude as the tangential projection.
+        norm_squared.append(np.sum(weights[:, None] * tangent**2))
+    peak = np.argmax(norm_squared)
+    time = fine['times'][peak]
+    fine_e = electric[peak].copy()
+    del electric
+    maps = []
+    for field in ('E', 'H'):
+        values = fine_e if field == 'E' else fine['H'][peak].copy()
+        difference = values - coarse[field][peak]
+        for vectors in (values, difference):
+            magnitude = np.linalg.norm(np.cross(normals, vectors), axis=1)
+            maps.append(magnitude.reshape(n_theta, n_phi))
+
+    fig, axes = plt.subplots(2, 2, figsize=(10.2, 5.9), sharex=True, sharey=True,
+                             layout='constrained')
+    angular = sphere_sampling_label(fine, show_total=False)
+    source_label = '' if amplitude is None else rf'   $J_0={amplitude:g}$'
+    fig.suptitle(rf'{material}   $R={radius:g}$   $\sigma={sigma:g}$   $t={time:.4f}$' + source_label
+                 + '\n' + angular, fontsize=14)
+    half_cell = 180 / n_phi
+    for index, (ax, values) in enumerate(zip(axes.flat, maps)):
+        field = 'E' if index < 2 else 'H'
+        if index % 2:
+            title = rf'$|\Delta \mathbf{{{field}}}_t|$  ($N={coarse_n}$ vs. ${fine_n}$)'
+            cmap = 'magma'
+        else:
+            title = rf'$|\mathbf{{{field}}}_t|$  ($N={fine_n}$)'
+            cmap = 'viridis'
+        # Phi samples are centered at 0, dphi, ...; split the seam cell at 0/360.
+        periodic = np.column_stack((values, values[:, 0]))
+        im = ax.imshow(periodic, extent=(-half_cell, 360+half_cell, 180, 0),
+                       origin='upper', interpolation='nearest', cmap=cmap, vmin=0)
+        ax.set(title=title, xlim=(0, 360), xticks=[0, 90, 180, 270, 360],
+               yticks=[0, 45, 90, 135, 180])
+        fig.colorbar(im, ax=ax, shrink=.82, format='%.1e')
+    for ax in axes[:, 0]:
+        ax.set_ylabel(r'$\theta$ (deg)')
+    for ax in axes[-1]:
+        ax.set_xlabel(r'$\varphi$ (deg)')
+    paths = save_figure(fig, directory / f'tangential_map_N{coarse_n}_N{fine_n}', show_material=False)
+    plt.close(fig)
+    print(f'Peak frame {peak}, t={time:.9g}. Saved {paths[0]} and {paths[1]}.')
+    return time, maps
+
+
+def save_sphere_comparison(results, normals, weights, output_dir, sigma, tag, amplitude=None):
+    """Save the convergence curves, summary, and tangential maps for one angular grid."""
+    table, curves = compare_levels(results, normals, weights, include_order_estimates=False)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if len(results) == 3:
+        names = ['coarse_medium', 'medium_fine']
+    else:
+        names = ['1_2', '2_3', '3_4']
+    columns = ['D_'+n for n in names] + ['relative_D_'+n for n in names]
+    spacings = [r['spacing'][0] for r in results]
+    grids = '-'.join(mesh_name(r['cells']) for r in results)
+    np.savez_compressed(output_dir/f'convergence_data_{tag}_{grids}.npz', fields=LABELS, columns=columns,
+                        cells=[r['cells'] for r in results], spacing=[r['spacing'] for r in results],
+                        times=results[0]['times'], adjacent_peak_normalized=curves, metrics=table)
+    with (output_dir / f'convergence_{tag}_{grids}.csv').open('w') as stream:
+        stream.write('field,' + ','.join(columns) + '\n')
+        for label, row in zip(LABELS, table):
+            stream.write(label + ',' + ','.join(f'{v:.12g}' for v in row) + '\n')
+            print(f'{label}: relative differences (%)={100*row[len(names):2*len(names)]}')
+    finest = results[-1]
+    for path in save_plots(results[0]['times'], table, curves, output_dir,
+                           grid_cells=[r['cells'] for r in results],
+                           spacings=spacings,
+                           epsilon_range=finest.get('epsilon_range'), sigma=sigma,
+                           boundary=finest, material_note=finest.get('material_note')):
+        print('Saved:', path)
+    save_tangential_map(results[-2], finest, normals, weights, output_dir, sigma, amplitude)
+    return table
 
 
 def main(output_dir=None):
@@ -345,18 +585,19 @@ def main(output_dir=None):
     plan=configure_grid()
     points,normals,weights=sphere_quadrature(plan['radius'],plan['center'],plan['n_theta'],plan['n_phi'])
     print('Source and materials: fdtd_3d settings; differences are NOT exact errors.')
-    print('Self-convergence cannot detect shared PML/model bias; p is measured, not forced to 2.')
+    print('Self-convergence cannot detect shared PML/model bias; the dashed line is a second-order slope guide.')
     output_dir.mkdir(parents=True,exist_ok=True)
     # Save exact source/configuration text used, including user-defined callables.
-    import inspect
     for module in (fdtd_3d,freq,field_extraction):
         (output_dir/(module.__name__+'_snapshot.py.txt')).write_text(inspect.getsource(module))
+    config = study_configuration(plan, fdtd_3d.MATERIAL_SHAPE, [plan['n_theta']])
+    tag = parameter_tag(config, plan['n_theta'], plan['n_phi'])
     results=[]
     for level in range(3):
         result=run_level(plan,level,points);results.append(result)
-        name='x'.join(str(n) for n in result['cells'])
+        name=mesh_name(result['cells'])
         settings=plan['settings']
-        np.savez_compressed(output_dir/f'sphere_{name}.npz',**result,
+        np.savez_compressed(output_dir/f'sphere_{tag}_{name}.npz',**result,
                             points=points,normals=normals,weights=weights,
                             epsilon_smoothing_sigma=sigma,n_theta=plan['n_theta'],n_phi=plan['n_phi'],
                             physical_bounds=plan['physical_bounds'],
@@ -365,18 +606,9 @@ def main(output_dir=None):
                             pml_sigma_max=np.asarray(settings['pml_sigma_max'] if settings['pml_sigma_max'] is not None else np.nan),
                             refinement_ratio=REFINEMENT_RATIO,cfl=settings['cfl'],end_time=settings['end_time'],
                             c_min=plan['c_min'],c_max=plan['c_max'],**{'grid_config_'+k:v for k,v in plan['grid_config'].items()})
-    table,curves=compare_levels(results,normals,weights)
-    header='field,D_coarse_medium,D_medium_fine,relative_D_coarse_medium,relative_D_medium_fine,observed_p,estimated_relative_fine_error'
-    with (output_dir/'convergence.csv').open('w') as f:
-        f.write(header+'\n')
-        for label,row in zip(LABELS,table):
-            f.write(label+','+','.join(f'{v:.12g}' for v in row)+'\n')
-            print(f'{label}: differences={100*row[2]:.5g}%, {100*row[3]:.5g}%; p={row[4]:.4g}; conditional fine estimate={100*row[5]:.5g}%')
-    for path in save_plots(results[0]['times'],table,curves,output_dir,
-                           grid_cells=[result['cells'] for result in results],
-                           material_note=material_label(results[-1]),
-                           epsilon_range=results[-1].get('epsilon_range'), sigma=sigma,
-                           boundary=results[-1]): print('Saved:',path)
+    results[-1].update(n_theta=plan['n_theta'], n_phi=plan['n_phi'],
+                       radius=plan['radius'], material_shape=config['material'])
+    table=save_sphere_comparison(results,normals,weights,output_dir,sigma,tag,config['parameters']['CUSTOM_AMPLITUDE'])
     print('Data:',output_dir)
     return results,table
 
@@ -391,6 +623,8 @@ def run_exterior_refinement(output_dir=None):
     plan = configure_grid()
     points, normals, weights = sphere_quadrature(plan['radius'], plan['center'],
                                                  plan['n_theta'], plan['n_phi'])
+    config = study_configuration(plan, fdtd_3d.MATERIAL_SHAPE, [plan['n_theta']])
+    tag = parameter_tag(config, plan['n_theta'], plan['n_phi'])
     directions = np.array([(1, 1, 1), (2, 3, 1), (3, -2, 1)])
     distance = 100 * np.sqrt(3)
     observers = plan['center'] + distance * directions / np.linalg.norm(directions, axis=1)[:, None]
@@ -417,7 +651,7 @@ def run_exterior_refinement(output_dir=None):
             np.testing.assert_allclose(times, common_times, rtol=0, atol=1e-12)
         fields.append(waves)
         counts.append(int(result['cells'][0]))
-        np.savez_compressed(output_dir / f'N{counts[-1]}.npz', electric=waves[:, 0],
+        np.savez_compressed(output_dir / f'exterior_{tag}_{mesh_name(result["cells"])}.npz', electric=waves[:, 0],
                             magnetic=waves[:, 1], times=times, observers=observers,
                             directions=directions, sigma=sigma, cells=result['cells'],
                             spacing=result['spacing'], radius=plan['radius'],
@@ -427,7 +661,6 @@ def run_exterior_refinement(output_dir=None):
                             cpml_kappa_max=result['cpml_kappa_max'],
                             cpml_alpha_max=result['cpml_alpha_max'])
         material_note = result['material_note']
-        absorber = boundary_label(result)
         del result, surface
 
     def time_norm(waveforms):
@@ -437,7 +670,8 @@ def run_exterior_refinement(output_dir=None):
 
     reference = time_norm(fields[-1])
     differences = []
-    with (output_dir / 'direction_differences.csv').open('w', newline='') as stream:
+    grids = '-'.join(mesh_name(mesh['cells']) for mesh in plan['meshes'])
+    with (output_dir / f'direction_differences_{tag}_{grids}.csv').open('w', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(['N1','N2','dir_x','dir_y','dir_z','relative_L2_E','relative_L2_H'])
         for i in range(2):
@@ -458,13 +692,224 @@ def run_exterior_refinement(output_dir=None):
     axes[0].set_ylabel('Relative time-$L^2$ difference (%)')
     axes[1].legend(title='Direction')
     fig.suptitle('Exterior reconstruction under grid refinement\n'
-                 + material_note + rf', $\sigma={sigma:g}$ | ' + absorber)
+                 + material_note + rf', $\sigma={sigma:g}$')
     save_figure(fig, output_dir / 'direction_differences', show_material=False)
     plt.close(fig)
     print('Saved exterior reconstructions and grid differences:', output_dir)
 
 
-if __name__=='__main__':
+def study_configuration(plan, material, counts):
+    """Describe the physical and numerical setup used when resuming a case."""
+    settings = plan['settings']
+    parameters = {name: value for name, value in vars(fdtd_3d).items()
+                  if name.startswith(('CUSTOM_', 'SPHERE_'))}
+    numerical = {key: value for key, value in settings.items() if not callable(value)}
+    functions = (fdtd_3d.epsilon, fdtd_3d.ellipsoid_semiaxes, fdtd_3d.smoothed_epsilon,
+                 fdtd_3d.gaussian_radius_cells, fdtd_3d.mu, fdtd_3d.custom_current,
+                 fdtd_3d.current_waveform)
+    config = dict(material=material, sigma=float(fdtd_3d.EPSILON_SMOOTHING_SIGMA),
+                  epsilon_background=fdtd_3d.DEFAULT_EPSILON, parameters=parameters,
+                  settings=numerical, dt=plan['dt'], steps=plan['steps'], meshes=plan['meshes'],
+                  center=plan['center'], radius=plan['radius'], angular_counts=list(counts),
+                  material_and_source={f.__name__: inspect.getsource(f) for f in functions})
+    return json.loads(json.dumps(config, default=lambda x: np.asarray(x).tolist()))
+
+
+def mesh_name(cells):
+    nx, ny, nz = cells
+    return f'N{nx}' if nx == ny == nz else f'N{nx}x{ny}x{nz}'
+
+
+def parameter_tag(config, n_theta, n_phi):
+    """Label data with the physical and sampling settings saved for this run."""
+    params = config['parameters']
+    settings = config['settings']
+    direction = '_'.join(f'{v:g}' for v in params['CUSTOM_DIRECTION'])
+    boundary = settings['pml_type'] if settings['pml_cells'] else 'pec'
+    return (f"{config['material']}_eps{params['SPHERE_EPSILON']:g}_sigma{config['sigma']:g}"
+            f"_R{config['radius']:g}_J{direction}_{boundary}_T{settings['end_time']:g}"
+            f"_theta{n_theta}_phi{n_phi}")
+
+
+def study_directory(group_dir, config):
+    """Resume a matching old layout or select a directory keyed by the full setup."""
+    legacy = group_dir / 'study.json'
+    if legacy.is_file() and json.loads(legacy.read_text()) == config:
+        return group_dir
+    encoded = json.dumps(config, sort_keys=True, separators=(',', ':')).encode()
+    digest = hashlib.sha256(encoded).hexdigest()[:16]
+    base = mesh_name(config['meshes'][0]['cells'])
+    return group_dir / f"run_{base}_eps{config['parameters']['SPHERE_EPSILON']:g}_{digest}"
+
+
+def archive_path(case_dir, cells, count, config):
+    name = mesh_name(cells)
+    folder = case_dir / 'surfaces' / name
+    path = folder / f'sphere_{parameter_tag(config, count, count)}_{name}.npz'
+    legacy = folder / f'sphere_{name}_theta{count}_phi{count}.npz'
+    return legacy if not path.exists() and legacy.is_file() else path
+
+
+def latest_surface_study(group, counts, grids, radius):
+    """Select a completed matching recording by surface-file times, not figure times."""
+    parameters = {k: v for k, v in vars(fdtd_3d).items() if k.startswith(('CUSTOM_', 'SPHERE_'))}
+    parameters = json.loads(json.dumps(parameters))
+    settings = {k: v for k, v in simulation_settings().items()
+                if not callable(v) and k not in ('cells', 'pml_cells')}
+    if T_END == 'auto':
+        del settings['end_time']
+    settings = json.loads(json.dumps(settings))
+    candidates = []
+    for manifest in group.glob('**/study.json'):
+        config = json.loads(manifest.read_text())
+        if config['parameters'] != parameters or (radius is not None and config['radius'] != radius):
+            continue
+        if any(config['settings'].get(k) != v for k, v in settings.items()):
+            continue
+        functions = config['material_and_source']
+        if any(functions.get(k) != inspect.getsource(getattr(fdtd_3d, k))
+               for k in ('custom_current', 'current_waveform', 'epsilon', 'smoothed_epsilon', 'mu',
+                         'ellipsoid_semiaxes', 'gaussian_radius_cells')):
+            continue
+        if not set(counts).issubset(config['angular_counts']):
+            continue
+        cells = [mesh['cells'] for mesh in config['meshes']] if grids is None else [(n, n, n) for n in grids]
+        paths = [archive_path(manifest.parent, mesh, count, config) for mesh in cells for count in counts]
+        if all(path.is_file() for path in paths):
+            candidates.append((max(path.stat().st_mtime_ns for path in paths), manifest.parent))
+    if candidates:
+        return max(candidates)[1]
+    raise FileNotFoundError(f'No completed matching sphere data in {group} for J0={fdtd_3d.CUSTOM_AMPLITUDE:g}, '
+                            f'sampling={counts}. Run nonuniform_sphere_convergence.py.')
+
+
+def refresh_tangential_map(stem, group_dir, count):
+    """Replace the fixed PNG/PDF after both run-specific figures have been rendered."""
+    directory = group_dir / 'latest' / f'theta{count}_phi{count}'
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory) as scratch:
+        for ext in ('.png', '.pdf'):
+            copyfile(stem.with_suffix(ext), Path(scratch) / ('tangential_map' + ext))
+        for path in Path(scratch).iterdir():
+            path.replace(directory / path.name)
+    print('Updated:', directory / 'tangential_map.png', flush=True)
+
+
+def plot_material_case(case_dir, config, counts, *, latest_group=None):
+    from nonuniform_surface_results import load_level_histories
+    for count in counts:
+        paths = [archive_path(case_dir, mesh['cells'], count, config) for mesh in config['meshes']]
+        for path in paths:
+            if not path.is_file():
+                raise FileNotFoundError(f'Missing sphere data: {path}')
+        with TemporaryDirectory(dir=case_dir, prefix='.analysis-') as scratch:
+            results, normals, weights = load_level_histories(paths, Path(scratch))
+            # Early archives can omit the angular counts recorded in the manifest.
+            for key in ('n_theta', 'n_phi'):
+                results[-1].setdefault(key, count)
+            save_sphere_comparison(results, normals, weights,
+                                   case_dir / f'theta{count}_phi{count}', config['sigma'],
+                                   parameter_tag(config, count, count), config['parameters']['CUSTOM_AMPLITUDE'])
+            if latest_group is not None:
+                pair = '_'.join(mesh_name(m['cells']) for m in config['meshes'][-2:])
+                stem = case_dir / f'theta{count}_phi{count}' / f'tangential_map_{pair}'
+                refresh_tangential_map(stem, latest_group, count)
+            del results
+
+
+def record_material_case(case_dir, config, plan, counts):
+    """Commit all angular archives for a mesh together, after a successful solve."""
+    geometry = {(n, n): sphere_quadrature(plan['radius'], plan['center'], n, n)
+                for n in counts}
+    points = {key: values[0] for key, values in geometry.items()}
+    for level, mesh in enumerate(plan['meshes']):
+        paths = [archive_path(case_dir, mesh['cells'], n, config) for n in counts]
+        target = paths[0].parent
+        if target.exists():
+            if not all(path.is_file() for path in paths):
+                raise ValueError(f'Incomplete archived mesh in {target}. Use a new --output-dir.')
+            print('Using saved mesh:', target, flush=True)
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent, prefix='.recording-') as scratch:
+            staging = Path(scratch) / 'archives'
+            staging.mkdir()
+            results = run_level_samplings(plan, level, points, scratch)
+            for n, path in zip(counts, paths):
+                positions, normals, weights = geometry[n, n]
+                np.savez_compressed(
+                    staging / path.name, **results[n, n], points=positions, normals=normals,
+                    weights=weights, center=plan['center'], radius=plan['radius'], n_theta=n, n_phi=n,
+                    epsilon_b=plan['epsilon_b'], mu_b=plan['mu_b'], physical_bounds=plan['physical_bounds'],
+                    material_shape=config['material'], epsilon_smoothing_sigma=config['sigma'],
+                    study_config=json.dumps(config), **plan['sphere_safety'])
+            del results
+            staging.rename(target)
+        print('Saved sphere histories:', target, flush=True)
+
+
+def run_material_study(output_dir=None, materials=STUDY_MATERIALS, counts=STUDY_ANGULAR_COUNTS,
+                       *, plan_only=False, plot_only=False, levels=4, base_cells=None, grid_config=None):
+    """Solve three or four Yee meshes per material and replay the full-vector sphere data."""
+    if levels not in (3, 4):
+        raise ValueError('Material studies support three or four mesh levels.')
+    if plan_only and plot_only:
+        raise ValueError('Choose one of plan_only and plot_only.')
+    if not materials or any(case not in fdtd_3d.MATERIAL_SHAPES for case in materials):
+        raise ValueError(f'Choose materials from {fdtd_3d.MATERIAL_SHAPES}.')
+    counts = tuple(sorted(set(counts)))
+    if not counts or any(not isinstance(n, (int, np.integer)) or n < 4 for n in counts):
+        raise ValueError('Square angular grids need at least four samples per axis.')
+    root = Path(output_dir) if output_dir is not None else OUTPUT_DIR / 'material_study'
+    sigma = float(fdtd_3d.EPSILON_SMOOTHING_SIGMA)
+    original_shape = fdtd_3d.MATERIAL_SHAPE
+    try:
+        for material in dict.fromkeys(materials):
+            fdtd_3d.MATERIAL_SHAPE = material
+            group_dir = root / material / f'sigma_{sigma}'
+            print(f'Material={material}, sigma={sigma:g}, angular grids={counts}', flush=True)
+            if plot_only:
+                case_dir = latest_surface_study(group_dir, counts, None, field_extraction.RADIUS)
+                config = json.loads((case_dir / 'study.json').read_text())
+                plot_material_case(case_dir, config, counts, latest_group=group_dir)
+                continue
+            plan = configure_grid(levels, base_cells, grid_config)
+            config = study_configuration(plan, material, counts)
+            case_dir = study_directory(group_dir, config)
+            manifest = case_dir / 'study.json'
+            raw_bytes = levels * (plan['steps'] + 1) * sum(n*n for n in counts) * 6 * 8
+            print(f'{levels} meshes: {raw_bytes / 2**30:.2f} GiB of E/H before compression. '
+                  f'Output: {case_dir}', flush=True)
+            if plan_only:
+                continue
+            case_dir.mkdir(parents=True, exist_ok=True)
+            if manifest.exists():
+                if json.loads(manifest.read_text()) != config:
+                    raise ValueError(f'Existing setup differs in {case_dir}. Use a new --output-dir.')
+            else:
+                if (case_dir / 'surfaces').exists():
+                    raise ValueError(f'Found surface files without a setup in {case_dir}. Use a new --output-dir.')
+                with TemporaryDirectory(dir=case_dir) as scratch:
+                    staged = Path(scratch) / manifest.name
+                    staged.write_text(json.dumps(config, indent=2) + '\n')
+                    staged.replace(manifest)
+            # Use the same active epsilon callable and base Ex lattice as this case.
+            # A saved study can be plotted later without evaluating the current material.
+            base = plan['meshes'][0]
+            preview_stem = case_dir / f"epsilon_{mesh_name(base['cells'])}"
+            if not all(preview_stem.with_suffix(ext).is_file() for ext in ('.png', '.pdf')):
+                from plot_gaussian_epsilon import save_preview
+                preview_settings = dict(plan['settings'], bounds=base['bounds'], cells=base['cells'])
+                for path in save_preview(base['cells'], settings=preview_settings, output_dir=case_dir):
+                    print('Saved material preview:', path, flush=True)
+            record_material_case(case_dir, config, plan, counts)
+            plot_material_case(case_dir, config, counts, latest_group=group_dir)
+    finally:
+        fdtd_3d.MATERIAL_SHAPE = original_shape
+
+
+def cli(argv=None):
+    global REFINEMENT_RATIO
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exterior', action='store_true', help='compare reconstructed exterior E/H')
@@ -474,7 +919,20 @@ if __name__=='__main__':
     parser.add_argument('--n-theta', type=int, help='number of polar sampling rings')
     parser.add_argument('--n-phi', type=int, help='number of azimuthal samples per ring')
     parser.add_argument('--refinement-ratio', type=float, help='successive spatial refinement factor')
-    args = parser.parse_args()
+    parser.add_argument('--base-cells', type=int, help='fix the same even base count per axis across material cases')
+    parser.add_argument('--levels', type=int, choices=(3,4), help='material-study mesh count (default 4)')
+    parser.add_argument('--materials', nargs='+', choices=fdtd_3d.MATERIAL_SHAPES,
+                        help='dielectric cases (default: sphere ellipsoid graded_ellipsoid)')
+    parser.add_argument('--angular-counts', nargs='+', type=int,
+                        help='square angular grids recorded together (default: 64 128 256)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--plan-only', action='store_true', help='check geometry, grids and data volume')
+    mode.add_argument('--plot-only', action='store_true', help='regenerate plots from saved material studies')
+    args = parser.parse_args(argv)
+    legacy = args.exterior or args.n_theta is not None or args.n_phi is not None
+    if legacy and (args.materials or args.angular_counts or args.plan_only or args.plot_only
+                   or args.levels is not None or args.base_cells is not None):
+        parser.error('--exterior/--n-theta/--n-phi select a single legacy run; use --angular-counts for material studies')
     if args.radius is not None:
         field_extraction.RADIUS = args.radius
     if args.n_theta is not None:
@@ -485,7 +943,51 @@ if __name__=='__main__':
         REFINEMENT_RATIO = args.refinement_ratio
     if args.sigma is not None:
         fdtd_3d.EPSILON_SMOOTHING_SIGMA = args.sigma
-    if args.exterior:
+    use_run_settings = not legacy and all(value is None for value in (
+        args.materials, args.sigma, args.radius, args.refinement_ratio,
+        args.levels, args.base_cells, args.angular_counts))
+    if use_run_settings:
+        if not RUN_SIGMAS or any(not np.isfinite(s) or s < 0 for s in RUN_SIGMAS):
+            parser.error('RUN_SIGMAS must contain one or more nonnegative finite widths.')
+        if RUN_MATERIAL not in fdtd_3d.MATERIAL_SHAPES:
+            parser.error(f'Choose RUN_MATERIAL from {fdtd_3d.MATERIAL_SHAPES}.')
+        field_extraction.RADIUS = RUN_RADIUS
+        widths = RUN_SIGMAS
+        plans = {}
+        common_base = BASE_CELLS
+        original_shape = fdtd_3d.MATERIAL_SHAPE
+        original_sigma = fdtd_3d.EPSILON_SMOOTHING_SIGMA
+        try:
+            fdtd_3d.MATERIAL_SHAPE = RUN_MATERIAL
+            if not args.plot_only:
+                for sigma in widths:
+                    fdtd_3d.EPSILON_SMOOTHING_SIGMA = sigma
+                    plans[sigma] = fdtd_3d.configure_grid(simulation_settings(), apply=False)
+                required = max(max(plan['cells']) for plan in plans.values())
+                if common_base is None:
+                    common_base = required + required % 2
+                elif not isinstance(common_base, (int, np.integer)) or common_base % 2 or common_base < required:
+                    parser.error(f'BASE_CELLS must be even and at least {required} for all widths.')
+                print(f'{RUN_MATERIAL}: common base N={common_base}', flush=True)
+            for sigma in widths:
+                fdtd_3d.EPSILON_SMOOTHING_SIGMA = sigma
+                run_material_study(args.output_dir or OUTPUT_DIR / f'{RUN_MATERIAL}_{MESH_LEVELS}levels',
+                                   materials=(RUN_MATERIAL,), counts=STUDY_ANGULAR_COUNTS,
+                                   levels=MESH_LEVELS, base_cells=common_base, grid_config=plans.get(sigma),
+                                   plan_only=args.plan_only, plot_only=args.plot_only)
+        finally:
+            fdtd_3d.MATERIAL_SHAPE = original_shape
+            fdtd_3d.EPSILON_SMOOTHING_SIGMA = original_sigma
+    elif args.exterior:
         run_exterior_refinement(args.output_dir)
-    else:
+    elif legacy:
         main(args.output_dir)
+    else:
+        run_material_study(args.output_dir, args.materials or STUDY_MATERIALS,
+                           args.angular_counts or STUDY_ANGULAR_COUNTS,
+                           plan_only=args.plan_only, plot_only=args.plot_only,
+                           levels=args.levels or 4, base_cells=args.base_cells)
+
+
+if __name__ == '__main__':
+    cli()

@@ -42,24 +42,26 @@ def cell_center_fields(field, kind="E"):
     return fx, fy, fz
 
 
-def sample_fields(time, field, centers, kind="E", slice_center=None):
-    """Copy three signed-component slices and sparse vectors into one frame.
+def sample_fields(time, field, centers, kind="E", slice_center=None, *, quantity=None):
+    """Copy three field slices and sparse vectors into one frame.
 
     Inputs: time; field=(Fx,Fy,Fz) with Yee shapes for kind="E" or "H";
             centers=(xc,yc,zc), 1D arrays of lengths Nx,Ny,Nz.
     Returns: dict with time, kind, component, maximum=max|F|, vectors (3 arrays),
         planes=(xy,xz,yz) of shapes (Nx,Ny), (Nx,Nz), (Ny,Nz).
         vectors use strides max(1,Nx//10), max(1,Ny//10), max(1,Nz//10).
-        Slices show SLICE_COMPONENT, retaining its sign and field units.
+        quantity selects x, y, z, or magnitude. The default is SLICE_COMPONENT.
     Optional slice_center=(x,y,z) selects the nearest cell-center slices;
     otherwise use indices Nx//2, Ny//2, Nz//2. Returned arrays own
     their data and may be kept after the solver advances.
     """
     fx, fy, fz = cell_center_fields(field, kind)
-    if SLICE_COMPONENT not in ("x", "y", "z"):
-        raise ValueError('SLICE_COMPONENT must be "x", "y", or "z".')
-    component = (fx, fy, fz)["xyz".index(SLICE_COMPONENT)]
+    if quantity is None:
+        quantity = SLICE_COMPONENT
+    if quantity not in ("x", "y", "z", "magnitude"):
+        raise ValueError("Choose x, y, z or magnitude for the slice quantity.")
     magnitude = np.sqrt(fx**2 + fy**2 + fz**2)
+    component = magnitude if quantity == "magnitude" else (fx, fy, fz)["xyz".index(quantity)]
     nx, ny, nz = magnitude.shape
     ix, iy, iz = nx // 2, ny // 2, nz // 2
     if tuple(len(q) for q in centers) != (nx, ny, nz):
@@ -75,7 +77,7 @@ def sample_fields(time, field, centers, kind="E", slice_center=None):
     return {
         "time": float(time),
         "kind": kind,
-        "component": SLICE_COMPONENT,
+        "component": quantity,
         "slice_positions": tuple(centers[d][i] for d, i in enumerate((ix, iy, iz))),
         "maximum": float(magnitude.max()),
         "vectors": (fx[samples].copy(), fy[samples].copy(), fz[samples].copy()),
@@ -89,10 +91,10 @@ def sample_fields(time, field, centers, kind="E", slice_center=None):
 
 @scientific_plot
 def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
-    """Create a 3D-vector panel and three signed-component slice panels.
+    """Create a 3D-vector panel and three field slice panels.
 
     Inputs: result dict from solve (uses bounds and centers); maximum is a
-        nonnegative common field scale; kind is "E" or "H"; component is x/y/z.
+        nonnegative common field scale; kind is "E" or "H"; component is x/y/z or magnitude.
     Returns: a view dict for draw_frame, containing figure, vector_ax,
         positions=(x,y,z) sampled grids, arrow_length, maximum, arrows,
         images (three slice artists), title, kind and component.
@@ -107,16 +109,24 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
 
     if kind not in ("E", "H"):
         raise ValueError('kind must be "E" or "H".')
-    if component not in ("x", "y", "z"):
-        raise ValueError('component must be "x", "y", or "z".')
+    if component not in ("x", "y", "z", "magnitude"):
+        raise ValueError('component must be "x", "y", "z", or "magnitude".')
     if not np.isfinite(maximum) or maximum < 0:
         raise ValueError("maximum must be nonnegative and finite.")
     bounds, centers = result["bounds"], result["centers"]
     maximum = max(maximum, 1e-30)
-    color_scale = SymLogNorm(linthresh=0.01*maximum, vmin=-maximum, vmax=maximum)
-    colors = LinearSegmentedColormap.from_list(
-        "signed_field", ["#2166AC", "#F7F7F7", "#B2182B"], N=257,
-    )
+    if component == "magnitude":
+        minimum = 0
+        colors = "viridis"
+        label = rf"$|\mathbf{{{kind}}}|$"
+        ticks = [0, 0.01*maximum, 0.1*maximum, maximum]
+    else:
+        minimum = -maximum
+        colors = LinearSegmentedColormap.from_list(
+            "signed_field", ["#2166AC", "#F7F7F7", "#B2182B"], N=257)
+        label = rf"${kind}_{{{component}}}$"
+        ticks = [-maximum, -0.01*maximum, 0, 0.01*maximum, maximum]
+    color_scale = SymLogNorm(linthresh=0.01*maximum, vmin=minimum, vmax=maximum)
     fig = plt.figure(figsize=(10, 8), layout="constrained")
     vector_ax = fig.add_subplot(2, 2, 1, projection="3d")
     sampled_centers = []
@@ -158,8 +168,8 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
             title=f"{'xyz'[fixed]} = {position:.3g}",
         )
         fig.colorbar(
-            image, ax=ax, label=f"{kind}{component} (symlog)",
-            ticks=[-maximum, -0.01*maximum, 0, 0.01*maximum, maximum], format="%.2g",
+            image, ax=ax, label=f"{label} (symlog)",
+            ticks=ticks, format="%.2g",
         )
         if "pml" in result:
             from matplotlib.patches import Rectangle
@@ -169,6 +179,16 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
                 interior[a, 1] - interior[a, 0], interior[b, 1] - interior[b, 0],
                 fill=False, edgecolor="#36434F", linestyle="--", linewidth=1,
             ))
+        if "raw_permittivity" in result:
+            coords = [None] * 3
+            coords[a], coords[b] = np.meshgrid(centers[a], centers[b], indexing="xy", sparse=True)
+            coords[fixed] = position
+            raw = result["raw_permittivity"](*coords)
+            inside = np.broadcast_to(raw, blank.shape) != result["background_permittivity"]
+            if inside.any() and not inside.all():
+                ax.contour(centers[a], centers[b], inside, levels=[0.5],
+                           colors=["#222222"], linewidths=1.2)
+                ax.set_title(f"{'xyz'[fixed]} = {position:.3g} | raw material outline")
         if mesh is not None:
             # Actual mesh/plane intersection, not a projected silhouette.
             import matplotlib.patheffects as effects
@@ -195,6 +215,7 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
         "arrow_color": COLORS[0] if mesh is not None else "midnightblue",
         "images": images,
         "title": fig.suptitle(""),
+        "quantity_label": label,
         "kind": kind,
         "component": component,
         "material_note": material_label(result),
@@ -231,7 +252,7 @@ def draw_frame(frame, view):
     for image, plane in zip(view["images"], frame["planes"]):
         image.set_data(plane.T)
     view["title"].set_text(
-        rf"${frame['kind']}_{{{frame['component']}}}$ | $t = {frame['time']:.3f}$ | "
+        rf"{view['quantity_label']} | $t = {frame['time']:.3f}$ | "
         f"{view['boundary_label']}\n{view['material_note']}"
     )
 

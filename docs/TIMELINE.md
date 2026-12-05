@@ -1511,3 +1511,188 @@ See COLLABORATION.md for the recording and correction procedure.
 - Added `src/tests/test_dipole_surface_samplings.py` and `src/tests/test_dipole_angular_comparison.py`. On a two-mesh integration test the coordinator saved six archives with two solves, reproduced the finest-mesh output after resuming, and rejected a different source configuration.
 - Started the eight-grid CPML run in `src/outputs/fdtd_dipole/dipole_angular_sweep_cpml/`. For N=128, all three archives contain the same 239 times. The E and H histories at 128 by 128 agree exactly with the previous single-sampling run at every sample. The angular comparison at N=272 follows the remaining solves.
 - On Xiaodi's request to run it personally, stopped the production process during N=208. N=128,144,160,184 have 12 complete archives. Running the file directly now resumes the angular study; `--spatial-study` selects the prior single-angular-grid workflow. Thirty dipole tests passed.
+
+## 2026-12-04T22:59:00-05:00 | plot the completed dipole surface study
+
+- Codex for Xiaodi on main at 5670da9. Found the full production study in src/outputs/fdtd_dipole/far_grid_refinement/surfaces/N*/. Verified all 24 archive CRCs, the three angular samplings, eight Yee grids, fixed dipole, sphere radius, and boundary metadata.
+- Updated src/fdtd/plot_dipole_observer_sweep.py, src/fdtd/dipole_observer_sweep.py and src/fdtd/dipole_angular_comparison.py to generate the figures from this study without a boundary argument. Raw replay uses the existing exterior integral. Redrawing the figures reuses matching observer data. Figure titles omit the boundary method while comparisons check the archived settings.
+- Added regression coverage in src/tests/test_dipole_observer_sweep.py and src/tests/test_dipole_angular_comparison.py. Updated src/README.md and docs/PROJECT_STATUS.md with the plotting entry point and output directory. The temporary two-grid regression covers raw surface replay, the angular and spatial plots, and regeneration after removing a figure.
+- Ran the existing plot_dipole_observer_sweep.py entry point with no arguments and checked nine PDF/PNG pairs in far_grid_refinement/observer_plots/. Checked 360 spatial error rows, 135 angular rows and all 90 fitted E/H orders. The spatial observer waveforms and errors matched the earlier observer files exactly on all eight grids. All 32 dipole tests passed. No FDTD solve or external publication.
+
+## 2026-12-04T23:12:00-05:00 | choose Yee grids for dipole figures
+
+- Codex for Xiaodi on local main at 5670da9. Added SELECTED_N and --grids to src/fdtd/plot_dipole_observer_sweep.py for surface archives and observer-only sweeps. Reused fixed-sampling selection in src/fdtd/dipole_observer_sweep.py. Updated src/README.md and docs/PROJECT_STATUS.md. Default subset exports have their own directory.
+- Added a regression to src/tests/test_dipole_observer_sweep.py covering the editable setting, CLI override, missing and single grids, selected fits, angular comparison at max(selected N), and preservation of the full-study figures. Ran the real plotting command for N=128,208,272, verified nine PDF/PNG pairs, 135 spatial observer rows, 90 fitted orders and the N=272 angular table against the full study. No FDTD solve was run. Reviewed the current Chapter 6 text for figure recommendations.
+
+## 2026-12-04T23:21:00-05:00 | record three angular grids for nonuniform materials
+
+- Codex for Xiaodi on local main at 5670da9. Updated fdtd_3d.py and nonuniform_sphere_convergence.py, added nonuniform_surface_results.py and material/surface regression coverage. Added a graded ellipsoid and a three-material study using the existing Gaussian filter and solver. Full E/H histories and sphere geometry persist per mesh and angular grid. The existing entry point supports restart and plot-only replay.
+- Verified the production grid plan for all three materials and exercised real small-grid solves, all three requested angular samplings, saved-field replay, and an independent tangential difference calculation. The production solves are left for the user to launch. Updated src/README.md and docs/PROJECT_STATUS.md.
+
+## 2026-12-04T23:39:00-05:00 | align Gaussian preview with the chosen FDTD material
+
+- Codex for Xiaodi on local main at 5670da9. Updated plot_gaussian_epsilon.py to use the configured Ex grid and the solver's selected permittivity. Cutaway geometry comes from sampled contrast. Each nonuniform material study writes a base-mesh preview from its own material and sigma.
+- Checked the current 192³ ghost-face PNG and PDF export and the small graded-ellipsoid study. Regression tests cover zero width, custom permittivity on a rectangular mesh, and elementwise equality with the Yee material sampler.
+
+## 2026-12-04T23:45:00-05:00 | graded ellipsoid material preview
+
+- Observed the active material selection had changed to graded_ellipsoid. Updated the preview labels with the actual grid counts and removed orientation-dependent color shading. Rendered and inspected the 192³, sigma=0.01 cutaway and verified all three preview tests.
+
+## 2026-12-04T23:48:00-05:00 | solid dielectric torus
+
+- Added torus to the shared material selector for FDTD, surface refinement and the Gaussian preview. The major and tube radii sum to the declared enclosing radius. Checked the hole, ring, exterior and translated geometry against analytical material values.
+
+## 2026-12-04T23:55:00-05:00 | graded donut
+
+- Renamed the ring case to donut and made its interior permittivity quadratic in distance from the circular centerline. Updated Gaussian comparison headings to Raw and After smoothing. Verified intermediate values of the radial profile, the central hole and the exterior, and ran the preview tests.
+
+## 2026-12-04T23:58:00-05:00 | compact Gaussian comparison
+
+- Reduced the figure and label sizes, placed the shared color scale beneath the two 3D views, and raised the donut viewing angle. Checked the regenerated PNG visually and ran all three preview tests.
+
+## 2026-12-04T23:59:00-05:00 | current location in the material preview
+
+- Marked the configured current center on both material cutaways and regenerated the donut PNG/PDF.
+
+## 2026-12-05T00:20:00-05:00 | four matched Yee meshes for surface refinement
+
+- Extended the material study to four meshes with an explicit base count. The recorder, archive replay and plots cover all adjacent pairs, with two observed orders, one common fine reference and machine-readable time curves. Three-level replay remains available.
+- Verified matching mesh spacings, bounds and times for both donut plan-only runs. Exercised small four-mesh FDTD calculations, archive replay, resume and an independent tangential norm. Both triplet orders reproduce an imposed quadratic error. No production solve was launched.
+
+## 2026-12-05T00:26:00-05:00 | one-click paired donut study
+
+- Codex for Xiaodi, main at 5670da9. Updated src/fdtd/nonuniform_sphere_convergence.py, src/README.md and docs/PROJECT_STATUS.md to make Run select the two donut widths, a common radius and matched meshes. Existing custom command-line experiments keep their settings.
+- Verified no-argument dispatch for both cases and the output location. All ten nonuniform tests passed. The existing process was left running with its original settings.
+
+## 2026-12-05 | mark raw dielectric outlines on FDTD field slices
+
+- Codex for Xiaodi, main at 5670da9. Updated src/fdtd/fdtd_3d.py and src/fdtd/plot_fields.py to show the raw material outline on all three signed field slices in the standard export. Checked both donut radii on the equatorial plane and ran a short 32-cubed E/H export in a temporary directory.
+
+## 2026-12-05 | axial current for the donut experiment
+
+- Codex for Xiaodi changed CUSTOM_DIRECTION in src/fdtd/fdtd_3d.py to (0, 0, 1). Verified the current callable supplied to the solver returns (0, 0, 0.5) at the origin at t=0.25.
+
+## 2026-12-05T00:53:00-05:00 | parameter names on nonuniform field data
+
+- Codex for Xiaodi on main (5670da9). Updated src/fdtd/nonuniform_sphere_convergence.py, src/tests/test_nonuniform_material_study.py and src/README.md. Surface histories, exterior traces and numerical comparison data use filenames with the configured material, permittivity parameter, smoothing width, sampling radius, current direction, absorber, duration, angular sampling and Yee mesh counts. Replay uses the saved setup and accepts existing surface filenames.
+- Ten nonuniform tests passed, including a four-mesh write, mixed old/new archive replay and restart. No production data were rewritten.
+
+## 2026-12-05 | magnetic-field magnitude in the standard donut slices
+
+- Codex for Xiaodi added a magnetic slice quantity in src/fdtd/fdtd_3d.py and a nonnegative magnitude view in src/fdtd/plot_fields.py. Checked a known (3,-4,0) field and the normal PNG/PDF/GIF export using a 32-cubed CPML run to time 0.35 in a temporary folder.
+
+## 2026-12-05 | electric and magnetic magnitude slices
+
+- Codex for Xiaodi updated src/fdtd/fdtd_3d.py to select magnitude for the electric display as well. A 24-cubed run verified both plot quantities, zero-based color scales and PNG/PDF/GIF export in a temporary folder.
+
+## 2026-12-05T01:04:00-05:00 | isolate nonuniform study configurations
+
+- Codex for Xiaodi on main at 5670da9. The on-disk entry again used the three-material defaults and plain archive names. Restored the paired donut entry and parameter filenames in src/fdtd/nonuniform_sphere_convergence.py. Each new setup selects its own directory based on the complete manifest. Matching legacy archives can resume in place. Updated src/tests/test_nonuniform_material_study.py and src/README.md.
+- Verified the actual sphere and paired donut plans against the existing output tree without starting production solves. All twelve nonuniform tests passed, including small-grid solve, archive replay, default dispatch and conflicting-setup checks.
+
+## 2026-12-05 | use the automatic base in the paired donut entry
+
+- Codex for Xiaodi removed the fixed 192-cell override in src/fdtd/nonuniform_sphere_convergence.py. Plan both widths with the configured FFT, material and phase settings and share the larger even count. Updated src/tests/test_nonuniform_material_study.py, src/README.md and docs/PROJECT_STATUS.md. Corrected the energy-fraction comment in src/fdtd/freq.py without changing its value.
+- Both real plans produced 60, 74, 88 and 108 cells per axis and 195 time steps. Twelve nonuniform tests passed. No production solve was started.
+
+## 2026-12-05 | editable recording time and one-click study settings
+
+- Codex for Xiaodi updated src/fdtd/nonuniform_sphere_convergence.py, src/tests/test_nonuniform_material_study.py and src/README.md. The Run settings now expose the recording end time, optional time-step cap, material, widths, radius and mesh settings. The default duration follows fdtd_3d.T_END.
+- Both production-size plans accepted a test override of T_END=3 and reported 293 frames. A four-mesh small solve through the Run entry wrote histories ending at 0.5 with a 0.01 time-step cap and a solver default of 2. All twelve nonuniform tests passed.
+
+## 2026-12-05 | automatic sphere recording duration
+
+- The nonuniform study now estimates the direct-pulse end from the source duration, support radius, sampling radius, and slowest speed. The Run settings allow an additional tail or a fixed end time.
+- Both donut plans gave an end time of 1.9179869 and 188 frames. Thirteen nonuniform tests passed. Verification used planning and tests without a production solve.
+
+## 2026-12-05 | stronger prescribed current for the donut experiment
+
+- Codex for Xiaodi changed CUSTOM_AMPLITUDE from 1 to 100 in src/fdtd/fdtd_3d.py. The nonuniform study uses this source and includes its amplitude in the saved configuration.
+- Checked all three current components at three spatial locations and five times against 100 times the unit-amplitude source. The source-center magnitude at t=0.25 was 50. No production solve was launched.
+
+## 2026-12-05 | label sphere convergence orders with fitted grids
+
+- Updated the nonuniform study plot titles to identify the three grid counts used for each order. Regenerated the two requested donut sphere_difference PDF/PNG pairs from saved metrics. Verified all eight PDF panel titles contain the expected counts and orders.
+
+## 2026-12-05 | tangential sphere field maps
+
+- Added src/fdtd/plot_sphere_tangential_map.py and generated the PNG/PDF tangential_map_N88_N108 in the saved smoothed donut case (run_N60_eps3_3fd1a97c03af2168, theta128_phi128). The fine-grid peak sphere-integrated tangential electric magnitude occurs at frame 116, t=1.18974359. Integrated both difference panels against the saved sphere weights and reproduced the corresponding stored comparison curves. Checked the rendered PNG.
+
+## 2026-12-05 | integrate angular maps into sphere convergence plotting
+
+- Codex for Xiaodi integrated the tangential maps in src/fdtd/nonuniform_sphere_convergence.py for both new and replayed studies. src/fdtd/plot_sphere_tangential_map.py calls the same plotting function. The title uses the recorded polar and azimuthal sample counts. Updated src/README.md and the output checks in src/tests/test_nonuniform_material_study.py and src/tests/test_nonuniform_sphere_convergence.py.
+- Replotted the two selected donut archives for 64, 128 and 256 points per angular coordinate. Verified the six exported PDF labels and visually checked the smoothed 128 by 128 PNG. All 13 nonuniform tests passed.
+
+## 2026-12-05 | separate the default dipole solve and plot entries
+
+- Codex for Xiaodi updated src/fdtd/fdtd_dipole_check.py, src/fdtd/plot_dipole_observer_sweep.py, src/tests/test_dipole_surface_samplings.py and src/README.md. Running the recorder saves or resumes sphere archives; the plot entry uses the same study location and the archived fields. Existing explicitly requested combined comparisons remain callable.
+- A temporary two-grid FDTD run wrote four sphere archives and no figures. With the solver disabled, a separate plot invocation produced spatial, angular and pulse figures. All 33 dipole tests passed. Verification used temporary directories, without launching a production refinement.
+
+## 2026-12-05 | compare recorded dipole fields on the sphere with the exact fields
+
+- The dipole plot entry now evaluates full and tangential vector errors at the saved sphere points and times on the largest selected Yee grid. The lower panels plot relative space-time L2 errors as lines with markers for each angular sampling. The CSV stores the underlying fractions.
+- Compared 64 by 64, 128 by 128 and 256 by 256 archives at N=272 (far_grid_refinement) and N=184 (dipole_angular_sweep_cpml). Added an exact-data check and a known vector perturbation check. All 34 dipole tests passed.
+
+## 2026-12-05T02:23:45-05:00 | clarify-sphere-exact-label-start
+
+- Actor/recorder: Codex for Xiaodi; local side conversation, main at 5670da9.
+- Scope: clarify analytical-reference legend and distinguish small angular-sampling errors in src/fdtd/dipole_angular_comparison.py; regenerate the N272 sphere_exact PNG/PDF from saved data.
+- Existing dirty source/docs/tests and untracked files predate this task; authorship of additional changes is not inferred. Preserve them. Prior sphere metric work is recorded above. Backup: /var/folders/lc/yc10msgn6xbb6r677rsnmyhm0000gn/T/sphere_plot_labels_bi7_bf3b.
+- No Git state changes or remote fetch/publication; no production FDTD run requested. Verification pending.
+
+## 2026-12-05T02:25:37-05:00 | clarify-sphere-exact-label-complete
+
+- Codex for Xiaodi clarified the analytical legend and added distinct colors/markers, point percentages and explicitly zoomed error axes in src/fdtd/dipole_angular_comparison.py. Updated docs/PROJECT_STATUS.md and this timeline.
+- Rebuilt src/outputs/fdtd_dipole/far_grid_refinement/observer_plots/sphere_exact_N272.png and .pdf from the three existing archives. The saved CSV values are exactly unchanged; replay with yee_solver.solve disabled confirmed no FDTD run.
+- All three test_dipole_angular_comparison tests passed. Visually inspected the regenerated PNG: labels, legends and footnote are readable. No Git state changes, remote actions or publication.
+
+## 2026-12-05 | select the recorded source for donut tangential maps
+
+- Codex for Xiaodi (main at 5670da9) replaced the fixed J0=1 archive in src/fdtd/plot_sphere_tangential_map.py with selection against the current source parameters, functions and available grids. src/fdtd/nonuniform_sphere_convergence.py now carries the recorded amplitude into the tangential map title.
+- Replayed the existing J0=1e9 donut archive run_N60_eps3_18838eb1b59bf622 for theta256_phi256, N88 and N108. Verified frame 116 at t=1.19178082, the saved PDF title, and rejection of an unrecorded amplitude. All 13 nonuniform tests passed. No new FDTD solve.
+
+## 2026-12-05 | replace the current tangential figure on each successful plot
+
+- Codex for Xiaodi, main at 5670da9. Updated src/fdtd/nonuniform_sphere_convergence.py and src/fdtd/plot_sphere_tangential_map.py so the normal study and plot entries refresh latest/theta*_phi*/tangential_map.png and .pdf for each material and smoothing width. The standalone default uses the finest pair. Selection checks the archived source and uses surface-file timestamps. Documented the paths in src/README.md.
+- Exercised all three saved samplings of the smoothed donut with J0=1e9. Repeated the 256 by 256 plot and checked timestamps, both files against the original rendered bytes and the PDF title. All 13 nonuniform tests passed. Reran the three material tests after adding wrong-current and overwrite checks to src/tests/test_nonuniform_material_study.py.
+
+## 2026-12-05 | select Yee grids before replaying dipole observer histories
+
+- Codex for Xiaodi, main at 5670da9. Added SELECTED_N and --grids to src/fdtd/dipole_observer_sweep.py. The Run default is 128, 208, 272. Updated src/tests/test_dipole_observer_sweep.py to cover selecting a subset with an incomplete unselected grid and rejecting unavailable counts.
+- Verified default and single-grid file selection against the actual far_grid_refinement archives. All five observer sweep tests passed. No production reconstruction was launched.
+
+## 2026-12-05 | Chapter 6 dipole presentation figures
+
+- Codex for Xiaodi copied the recorded sphere-versus-exact, near/far convergence, and direction-one far pulse figures to src/outputs/presentation/chapter6 in PDF and PNG, and verified all six copies byte for byte. Exterior figures use N=128,160,232,272 and six directions.
+- Recomputed the sphere relative space-time L2 errors from the matching saved histories at 128 by 128 angular sampling. Full E/H orders over the four grids are 1.931 and 1.914. No FDTD solve.
+
+## 2026-12-05 | reproducible Chapter 6 dipole orders and waveforms
+
+- Codex for Xiaodi added src/fdtd/plot_dipole_chapter6.py and a --chapter6 mode in src/fdtd/plot_dipole_observer_sweep.py. Recorded both entry points in src/README.md. The chapter output replaces the previous fixed-N sphere figure with one spatial convergence figure and adds the intermediate observer d=5.
+- Ran both plot entries on the N=128,160,232,272 archives. Checked PNG layout, PDF order labels, and direction-one estimates against the current observer orders.csv. The four relative sphere orders are 1.931 (E), 1.914 (H), 1.894 (Et), 1.910 (Ht). Five observer sweep tests passed. Source figures and raw recordings remain in their study folders.
+
+## 2026-12-05T03:18:00-05:00 | curate Chapter 6 presentation folder
+
+- Codex for Xiaodi, main at 5670da9. Removed the field comparison from src/fdtd/plot_dipole_chapter6.py and its chapter output. Indexed the four retained figure pairs in src/outputs/presentation/{README.md,manifest.json} and updated src/scripts/refresh_presentation_figures.py and src/README.md.
+- Regenerated the four figures from saved N=128,160,232,272 results, checked all eight output paths against the manifest, and extracted text from all four PDFs.
+
+## 2026-12-05T03:22:33-05:00 | nonuniform sphere estimated order
+
+- Codex for Xiaodi, main at 5670da9. Updated src/fdtd/nonuniform_sphere_convergence.py and src/README.md so the sphere plot, terminal, CSV and NPZ report the same all-grid fitted order. Replayed the saved sigma=0 donut run 40b734bd17eb0a0c at 256 by 256. Confirmed its PDF labels agree with both saved tables. All 13 nonuniform tests passed and synthetic powers 1.4, 2, 3 were recovered within 0.000002.
+
+## 2026-12-05T03:27:54-05:00 | separate nonuniform sphere time differences and order estimates
+
+- Codex for Xiaodi, main at 5670da9. Restored the time curves in sphere_difference and saved all-grid estimated orders to sphere_order in src/fdtd/nonuniform_sphere_convergence.py. Removed absorber labels from the nonuniform figures. Updated src/README.md and both affected plot-output tests.
+- Replayed donut case 40b734bd17eb0a0c at all three sphere samplings, verified PDF text and order values against the CSVs, and inspected the rendered time histories. All 13 nonuniform tests passed.
+
+## 2026-12-05T03:30:45-05:00 | direct slope for nonuniform sphere differences
+
+- Codex for Xiaodi, main at 5670da9. Changed src/fdtd/nonuniform_sphere_convergence.py and src/README.md to use ordinary log-log regression against the coarser physical spacing of each adjacent pair. Regenerated all three sphere samplings for the selected donut run. Verified archived slopes and PDF labels against scipy.stats.linregress. All 13 nonuniform tests passed.
+
+## 2026-12-05T03:35:04-05:00 | second-order guide for nonuniform sphere figures
+
+- Codex for Xiaodi on main. Updated src/fdtd/nonuniform_sphere_convergence.py, src/README.md and two nonuniform tests. The normal sphere comparison exports measured differences and plots an offset h-squared reference. Replayed case 40b734bd17eb0a0c at 64, 128 and 256 samples per angle with order estimation disabled. Verified PDFs, CSV headers and all 13 nonuniform tests.
+
+## 2026-12-05T11:35:11-05:00 | readable nonuniform progress logs
+
+- Codex for Xiaodi updated src/fdtd/nonuniform_sphere_convergence.py to print complete progress lines at five-second intervals and always print initialization and completion. Replaced carriage-return refreshes that were concatenated and truncated in the supplied terminal capture. Verified the actual callback using a controlled clock at 0, 10, 11, 506 and 892 steps, including throttling, full ETA and final output. The existing running process was left alone.

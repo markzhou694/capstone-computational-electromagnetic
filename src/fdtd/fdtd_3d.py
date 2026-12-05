@@ -46,7 +46,7 @@ X_RANGE = (-1.0, 1.0)
 Y_RANGE = (-1.0, 1.0)
 Z_RANGE = (-1.0, 1.0)
 AUTO_GRID = True         # main() selects cells from the spectral/phase criterion.
-NX, NY, NZ = 120, 120, 120  # Initial sampling/minimum cells; actual cells if AUTO_GRID=False.
+NX, NY, NZ = 60, 60, 60  # Initial sampling/minimum cells; actual cells if AUTO_GRID=False.
 # PROPAGATION_DISTANCE and FFT sampling settings. Supports a cubic box.  
 # It updates NX,NY,NZ and PML_CELLS in memory, without rewriting this file.
 T_END =2
@@ -75,22 +75,24 @@ PML_SIGMA_MAX = None        # Optional normalized scalar or (x,y,z) override.
 # Output settings.
 
 FRAME_EVERY = 1              # Record every this many steps.
-GIF_FPS = 12                 # Playback speed; does not affect the solution.
+ELECTRIC_SLICE = "magnitude"  # Or "x", "y", "z" for a signed E component.
+MAGNETIC_SLICE = "magnitude"  # Or "x", "y", "z" for a signed H component.
+GIF_FPS = 24                 # Playback speed; does not affect the solution.
 
 # DIY source settings.!!
-CUSTOM_AMPLITUDE = 1.0        # Normalized current-density coefficient.
+CUSTOM_AMPLITUDE = 100    # J0 in normalized current-density units.
 CUSTOM_CENTER = (0.0, 0.0, 0.0)
 CUSTOM_RADIUS = 0.05          # Compact spatial support radius.
 CUSTOM_DURATION = 1.0        # Current is zero outside [0, duration].
-CUSTOM_DIRECTION = (1, -1, 1)  # Normalized in custom_current.
+CUSTOM_DIRECTION = (1, -1, 1)  # Along the donut's symmetry axis (+z).
 CUSTOM_FREQUENCY = 0.5       # Cycles per normalized time unit.
 
 # ===== 2. Material functions =====
-MATERIAL_SHAPES = ("sphere", "ellipsoid", "ghost_face")
-MATERIAL_SHAPE = "ghost_face"
+MATERIAL_SHAPES = ("sphere", "ellipsoid", "graded_ellipsoid", "ghost_face", "donut")
+MATERIAL_SHAPE = "donut"
 SPHERE_CENTER = (0.0, 0.0, 0.0)
 SPHERE_RADIUS = 0.3
-SPHERE_EPSILON = 1.5
+SPHERE_EPSILON = 4
 DEFAULT_EPSILON = 1.0
 EPSILON_SMOOTHING_SIGMA = 0.01  # Physical length; 0 keeps the sharp interface. Example: 0.02.
 
@@ -103,6 +105,8 @@ def ellipsoid_semiaxes():
 def epsilon(x, y, z, default=False):
     """Raw permittivity on broadcastable Yee coordinates, before Gaussian smoothing.
 
+    The graded ellipsoid has contrast (SPHERE_EPSILON - DEFAULT_EPSILON)*(1-q/2)
+    at squared ellipsoidal radius q < 1. All shapes use the same exterior value.
     The face is cut into a ball. Look from negative y with z pointing up.
     The eye and mouth openings run parallel to y and contain background material.
     """
@@ -112,10 +116,23 @@ def epsilon(x, y, z, default=False):
     dx = np.asarray(x) - xb
     dy = np.asarray(y) - yb
     dz = np.asarray(z) - zb
-    if MATERIAL_SHAPE == "ellipsoid":
+    if MATERIAL_SHAPE == "donut":
+        # The ring lies in the xy plane. Its outer radius equals SPHERE_RADIUS.
+        tube_radius = SPHERE_RADIUS / 3 
+        major_radius = SPHERE_RADIUS - tube_radius
+        tube_distance_sq = (np.hypot(dx, dy) - major_radius)**2 + dz**2
+        q = tube_distance_sq / tube_radius**2
+        contrast = SPHERE_EPSILON - DEFAULT_EPSILON
+        interior = DEFAULT_EPSILON + contrast * (1.0 - 0.5 * q)
+        return np.where(q < 1.0, interior, DEFAULT_EPSILON)
+    if MATERIAL_SHAPE in ("ellipsoid", "graded_ellipsoid"):
         a, b, c = ellipsoid_semiaxes()
-        inside = (dx / a)**2 + (dy / b)**2 + (dz / c)**2 < 1.0
-        return np.where(inside, SPHERE_EPSILON, DEFAULT_EPSILON)
+        q = (dx / a)**2 + (dy / b)**2 + (dz / c)**2
+        interior = SPHERE_EPSILON
+        if MATERIAL_SHAPE == "graded_ellipsoid":
+            contrast = SPHERE_EPSILON - DEFAULT_EPSILON
+            interior = DEFAULT_EPSILON + contrast * (1.0 - 0.5 * q)
+        return np.where(q < 1.0, interior, DEFAULT_EPSILON)
     r_squared = dx**2 + dy**2 + dz**2
     head = r_squared < SPHERE_RADIUS**2
     if MATERIAL_SHAPE == "sphere":
@@ -397,17 +414,18 @@ def main(output_dir=None):
 
     def record_frame(time, electric, centers, magnetic):
         """Sample both fields from this timestep; no second simulation."""
-        frames["E"].append(sample_fields(time, electric, centers, "E"))
-        frames["H"].append(sample_fields(time, magnetic, centers, "H"))
+        frames["E"].append(sample_fields(time, electric, centers, "E", quantity=ELECTRIC_SLICE))
+        frames["H"].append(sample_fields(time, magnetic, centers, "H", quantity=MAGNETIC_SLICE))
 
     result = timed_solve("FDTD", **get_simulation_settings(), on_frame=record_frame)
     if output_dir is None:
         output_dir = Path(__file__).resolve().parents[1] / "outputs"
     paths = {}
+    plot_result = dict(result, raw_permittivity=epsilon, background_permittivity=DEFAULT_EPSILON)
     plot_seconds = 0.0
     for kind in ("E", "H"):
         paths[kind], seconds = timed_call(
-            f"{kind} PNG/GIF export", save_results, result, frames[kind], output_dir,
+            f"{kind} PNG/GIF export", save_results, plot_result, frames[kind], output_dir,
             fps=GIF_FPS, kind=kind,
             on_progress=lambda done, total: print_progress(done, total, f"{kind} GIF frames"),
         )
