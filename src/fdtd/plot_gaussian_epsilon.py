@@ -107,7 +107,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sigma", type=float, default=fdtd_3d.EPSILON_SMOOTHING_SIGMA,
                         help="Gaussian width in physical length units (default from fdtd_3d.py)")
-    parser.add_argument("--cells", type=int, default=160, help="display cells per axis")
+    parser.add_argument("--cells", type=int, default=90, help="display cells per axis")
     parser.add_argument("--show", action="store_true", help="open the rotatable figure")
     args = parser.parse_args()
     if args.cells < 2:

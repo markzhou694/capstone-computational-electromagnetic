@@ -99,6 +99,32 @@ def sphere_sampling_label(data, *, show_total=True):
     return label
 
 
+def boundary_label(data=None):
+    """Read CPML/PML/PEC from results or archives, never current run settings.
+
+    Older absorbing-layer records without a method used the original PML.
+    A method string is also accepted for plots supplied with raw arrays.
+    """
+    import numpy as np
+    if data is None:
+        return "Boundary not recorded"
+    if isinstance(data, str):
+        method = data
+    elif 'pml' in data:
+        method = data['pml'].get('type', 'pml')
+    elif 'pml_type' in data:
+        method = np.asarray(data['pml_type']).item()
+    elif 'pml_cells' in data or 'pml_length' in data:
+        thickness = data.get('pml_cells', data.get('pml_length'))
+        method = 'pml' if np.any(np.asarray(thickness) > 0) else 'pec'
+    else:
+        return "Boundary not recorded"
+    method = str(method).lower()
+    if method not in ('pml', 'cpml', 'pec'):
+        raise ValueError(f"Unknown recorded boundary method: {method}")
+    return method.upper()
+
+
 def save_figure(figure, path, *, material=None, show_material=True):
     """Save a 300-dpi PNG and a vector PDF with matching stems; return paths."""
     if show_material:

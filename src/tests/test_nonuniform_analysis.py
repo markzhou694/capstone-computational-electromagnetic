@@ -44,7 +44,8 @@ class NonuniformAnalysis(unittest.TestCase):
                 np.testing.assert_allclose(small['spacing'], ref['spacing'])
                 self.assertAlmostEqual(small['dt'], ref['dt'])
                 self.assertAlmostEqual(small['time'], ref['time'])
-                self.assertLess(runs['T_end']+50*runs['dt'], runs['t_return'])
+                # simulation_time reserves 20 steps, including H output alignment.
+                self.assertLess(runs['T_end']+20*runs['dt'], runs['t_return'])
                 self.assertTrue(np.isfinite(runs['error_E']).all())
                 self.assertTrue(np.isfinite(runs['error_H']).all())
                 self.assertGreater(runs['peak_E'], 0)

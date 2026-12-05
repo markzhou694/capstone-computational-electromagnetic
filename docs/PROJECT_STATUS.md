@@ -1,6 +1,94 @@
 # Shared project status
 
-Last reviewed: **2026-12-03**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+Last reviewed: **2026-12-04**. Humans: **Xiaodi Zhou and Guanlin Wang**.
+
+## Dipole verification at five distances (2026-12-04)
+
+The dipole entry point runs one solve per mesh and evaluates the same nine
+directions at source distances 0.5, 1, 5, 10, and 100. With the current
+phase-based base grid of 128, the seven per-axis counts are 128, 144, 160,
+184, 208, 232, and 256. All use the same 128 by 128 sampling sphere.
+
+Run `python src/fdtd/fdtd_dipole_check.py` from the repository root in the
+sci environment. The default CPML study writes sphere histories, observer
+histories, `errors.csv`, `orders.csv`, and figures under
+`src/outputs/fdtd_dipole/dipole_distance_sweep_cpml/`.
+Chapter 6 describes this as a planned run. Its existing tables and figures
+document the previous PML experiment.
+
+## Gaussian smoothing and sphere convergence (2026-12-04)
+
+Use the same radius-0.3 dielectric sphere (permittivity 1.5 inside and 1
+outside) with two physical Gaussian widths, 0 and 0.01. Within each case,
+compare the fields on the same extraction sphere as the Yee grid is refined.
+The completed 0.01 case is in `src/outputs/nonuniform_sphere_convergence/sigma_0.01/`.
+On its three grids, the tangential E differences decrease from 0.297% to
+0.178% and the tangential H differences from 0.305% to 0.182%. These are
+relative space-time differences between successive grids.
+
+Run the sharp-interface control from the repository root in the sci environment:
+
+```sh
+python src/fdtd/nonuniform_sphere_convergence.py \
+  --sigma 0 --radius 0.4829593918243516 --n-theta 48 --n-phi 48 \
+  --refinement-ratio 1.25 --output-dir src/outputs/nonuniform_sphere_convergence/paired_cpml/sharp
+```
+
+The control's mesh plan matches all three archived smooth grids
+(`192^3`, `244^3`, `304^3`, including CPML), the sphere points and
+weights, and all 554 sample times on [0, 2]. The sharp run is pending.
+The regenerated smooth figures are in `paired_cpml/smooth_figures/`
+under the same nonuniform output directory.
+
+## Selectable CPML implementation (2026-12-04)
+
+Xiaodi authorized retaining the existing Jin PML and implementing CPML as
+the default absorbing method. Implemented layer-only derivative memories, nonmutating H output alignment,
+explicit method selection, and saved boundary metadata. All 74 tests passed;
+the explicit legacy PML was bitwise identical to the pre-change solver.
+The matched-domain probe errors were 0.06676% for CPML, 0.02245% for the
+original PML, and 25.96% for PEC; this case does not favor CPML over PML.
+See docs/CPML.md and src/outputs/cpml_validation/summary.json.
+Production histories and report figures are unchanged. Work is local and unpublished.
+Plot labels now follow the recorded PML/CPML method for field exports and
+comparison figures; saved observer plots support `--pml-type` filtering.
+Historical records remain labeled with their original method.
+
+## Chapter 6 multiple-observer report (2026-12-03)
+
+The active Chapter 6 and its docs mirror now describe four distances and nine
+common directions on N128/N256/N384. Three main figures summarize convergence,
+distance dependence, and the closest-point pulse/tail errors. A bordered table
+lists all 72 measured E/H orders; five nonmonotone cases are marked. Exact
+peak normalization and the least-squares order fit are stated explicitly.
+Desktop and local compilation passed, displayed orders were checked against
+saved CSVs, and rendered Chapter 6 pages were inspected. The existing active
+PROJECT_SUMMARY.pdf was refreshed. This update is local and not yet published.
+
+## Observer distance comparison (2026-12-03)
+
+Xiaodi requested reusing the completed 128/256/384-cell sphere records
+at several distances and angles. Codex added the local entry point
+`src/fdtd/dipole_observer_sweep.py`, with editable distances and directions.
+The initial comparison uses distances 0.45, 1, 5, and 100*sqrt(3), along
+the same nine directions as the dipole test. It evaluates the full
+finite-distance field, saves observer waveforms and error/order tables,
+and plots errors against N and distance. All 108 production reconstructions
+are complete under `src/outputs/fdtd_dipole/observer_distance_sweep/`.
+Independently checked all 216 field error norms, 72 fitted orders, and
+27 matches with the existing far-distance results. An exact-sphere regression
+also passed, and both exported figures were visually inspected.
+At N384 and distance 0.45, all E/H errors are about 0.03--0.05 percent.
+Direction 6 is not monotone with grid refinement in five field/distance
+cases, so uniform second-order convergence is not established.
+The replay leaves the original archives and solver unchanged.
+Plotting is now in `src/fdtd/plot_dipole_observer_sweep.py`; run it directly
+to redraw both figures from saved observer results without reconstruction.
+It also draws pulse/tail errors separately for every distance under
+`pulse_errors/`, fixing direction (1,1,1) by default. Set PULSE_DIRECTIONS
+to None for all saved directions. At each observer the three meshes share
+the exact E/H peaks sampled on the finest time grid; denominators are saved
+in pulse_errors/normalization.csv.
 
 ## Reusable dipole sphere histories (2026-12-03)
 
@@ -25,7 +113,7 @@ It includes the completed 128/208/288-cell dipole comparison with 128 by 128
 sphere samples and nine observation directions.
 
 The current dipole script uses 128/256/384 cells and 128 by 128 sphere samples.
-That separate run is active and its final convergence results are pending.
+That separate run has now produced all three sphere archives and observer outputs.
 The default direction plot includes all observers, uses N on its horizontal
 axis, and labels normalized direction coordinates.
 

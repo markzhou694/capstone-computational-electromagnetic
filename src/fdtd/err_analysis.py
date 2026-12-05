@@ -65,7 +65,7 @@ def simulation_time(a, b, B, c, dt):
     (2*B-a-b)/c is a lower bound on continuum reflected arrival time.
 
     Assume zero initial fields and a source starting at t=0.
-    Reserve 10 timesteps in total, including the forward H half-step.
+    Reserve 20 timesteps in total, including the forward H half-step.
     """
     if not 0 <= a <= b < B or c <= 0 or dt <= 0:
         raise ValueError("Require 0 <= a <= b < B, c > 0 and dt > 0.")
@@ -122,6 +122,9 @@ def fdtd_with_pml(T, dt, on_frame=None):
         pml_order=fdtd_3d.PML_ORDER,
         pml_reflection=fdtd_3d.PML_TARGET_REFLECTION,
         pml_sigma_max=fdtd_3d.PML_SIGMA_MAX,
+        pml_type=fdtd_3d.PML_TYPE,
+        cpml_kappa_max=fdtd_3d.CPML_KAPPA_MAX,
+        cpml_alpha_max=fdtd_3d.CPML_ALPHA_MAX,
     )
     physical_bounds = result["physical_bounds"]
     result["physical_lengths"] = physical_bounds[:, 1] - physical_bounds[:, 0]
@@ -186,7 +189,7 @@ def fdtd_reference(pml_result, B, on_frame=None):
 #
 # The continuum reflection-arrival bound is:
 # t_return = ((B - a) + (B - b)) / c
-# c bounds all material wave speeds; choose T_end + 50*dt < t_return.
+# c bounds all material wave speeds; choose T_end + 20*dt < t_return.
 #
 # Peak-normalized discrete L2 errors, with I = sampled times in [t_start,T_end]:
 # error_E(t) = ||E_pml(t) - E_ref(t)||_2 / max_{s in I} ||E_ref(s)||_2
@@ -343,12 +346,12 @@ def main():
     print(f"Cells: with PML {runs['pml']['cells']}, reference {runs['reference']['cells']}")
     print(f"Observation interval: [{runs['t_start']:.6g}, {runs['T_end']:.6g}]")
     path, plot_seconds = timed_call("Error plot", save_error_history,
-                                    runs["times"], runs["error_E"], runs["error_H"])
+                                    runs["times"], runs["error_E"], runs["error_H"], boundary=runs["pml"])
     runs["plot_seconds"] = plot_seconds
     norm_path, norm_seconds = timed_call(
         "Norm plot", save_error_norms, runs["times"],
         runs["absolute_E"], runs["absolute_H"],
-        runs["reference_E"], runs["reference_H"])
+        runs["reference_E"], runs["reference_H"], boundary=runs["pml"])
     runs["plot_seconds"] += norm_seconds
     np.savetxt(path.with_suffix(".csv"),
                np.column_stack((runs["times"], runs["error_E"], runs["error_H"],

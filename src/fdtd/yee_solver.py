@@ -1,4 +1,4 @@
-"""Reusable 3D Yee FDTD with PEC walls and optional interior PML layers.
+"""Reusable 3D Yee FDTD with PEC walls and selectable CPML / legacy PML layers.
 
 Defaults use normalized units with epsilon=mu=1 and c=1/sqrt(epsilon*mu).
 Use consistent units for all inputs. Arrays use axis order (x, y, z).
@@ -10,6 +10,10 @@ This module depends only on NumPy; it does not import example or plotting code.
 """
 
 import numpy as np
+if __package__:
+    from . import cpml
+else:
+    import cpml
 
 # Normalized background constants (not SI vacuum constants).
 MU0 = 1.0
@@ -214,7 +218,7 @@ def _pml_step(field, auxiliary, drive, coefficients, dt, material):
 
 
 def magnetic_at_e_time(electric, magnetic, spacing, dt, mu=MU0, *,
-                       pml_b=None, pml_coefficients=None):
+                       pml_b=None, pml_coefficients=None, cpml_memory=None):
     """Align staggered H with the time of E for output only.
 
     Inputs: electric at t, magnetic at t-dt/2, using E/H shapes;
@@ -223,9 +227,15 @@ def magnetic_at_e_time(electric, magnetic, spacing, dt, mu=MU0, *,
     Uses H(t) = H(t-dt/2) - dt/(2*mu)*curl(E(t)); inputs are unchanged.
     For PML, supply auxiliary B at t-dt/2 and full-dt H-grid coefficients.
     Predict H(t+dt/2) with the PML equations and average the two half levels.
+    For CPML, supply H-grid cpml_memory; the prediction does not mutate it.
     This is second-order time interpolation; the prediction is output only.
     """
-    curl = curl_e(electric, spacing)
+    if cpml_memory is not None:
+        if pml_b is not None or pml_coefficients is not None:
+            raise ValueError("Choose either CPML or legacy PML for time alignment.")
+        curl = cpml.curl_e(electric, spacing, cpml_memory, update_memory=False)
+    else:
+        curl = curl_e(electric, spacing)
     if pml_b is not None or pml_coefficients is not None:
         if pml_b is None or pml_coefficients is None:
             raise ValueError("PML time alignment needs both B and coefficients.")
@@ -242,7 +252,8 @@ def magnetic_at_e_time(electric, magnetic, spacing, dt, mu=MU0, *,
 def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
           on_frame=None, frame_every=1, *, epsilon=EPSILON0, mu=MU0,
           pml_cells=0, pml_order=3, pml_reflection=1e-6, pml_sigma_max=None,
-          time_steps=None, on_progress=None):
+          time_steps=None, on_progress=None, pml_type="cpml",
+          cpml_kappa_max=1.0, cpml_alpha_max=0.05):
     """Solve 3D Maxwell equations from E=H=rho=0 in a stationary isotropic medium.
 
     Inputs
@@ -291,6 +302,15 @@ def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
     pml_sigma_max : None, nonnegative scalar, or length-3 sequence
         Optional override of sigma_max (x,y,z). Zero permits a lossless check.
         Other PML settings are ignored when pml_cells=0.
+    pml_type : "cpml" (default) or "pml"
+        Select unsplit recursive-convolution CPML or the retained Jin B/D PML.
+        pml_cells=0 still selects the original PEC-only evolution.
+    cpml_kappa_max : finite scalar >= 1, default 1
+        kappa=1+(kappa_max-1)*(depth/thickness)**pml_order.
+    cpml_alpha_max : finite scalar >= 0, default 0.05
+        Electric-conductivity units, like pml_sigma_max. Within the layer,
+        alpha=alpha_max*(1-depth/thickness). E/H decay rates are matched
+        using the homogeneous background epsilon. Only used by CPML.
 
     Returns
     -------
@@ -306,17 +326,22 @@ def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
         wave_speed_bound: 1/sqrt(min(epsilon_fields)*min(mu_fields)).
         With PML only, also physical_bounds: (3,2) undamped interior,
         and pml: dict with cells, order, thickness, sigma_max,
-        and theoretical_reflection (three normal-incidence amplitudes).
+        and theoretical_reflection (three unshifted normal-incidence targets).
+        pml['type'] records "cpml" or "pml". CPML also records kappa_max,
+        alpha_max, and the number of E/H convolution-memory values.
     Field shapes are listed in the module docstring.
 
     Notes
     -----
-    Jin (2010), Sec. 8.5.3: auxiliary B,H,D,E PML, terminated by PEC.
+    CPML: Roden & Gedney (2000), recursive convolution of stretched derivatives.
+    Legacy pml_type="pml": Jin (2010), Sec. 8.5.3, auxiliary B,H,D,E PML.
     D and B are auxiliary fields, not simply epsilon*E and mu*H in PML.
     CFL uses a conservative speed bound; the spatial mesh remains uniform.
     charge integrates -div(J); div(epsilon*E)=charge applies only
     where the entire divergence stencil lies in the undamped interior.
-    Static/evanescent fields are not well absorbed by this conventional PML.
+    The legacy conventional PML has limited static/evanescent absorption.
+    CPML parameters also require resolution/reflection checks; the theoretical
+    reflection target is not an error bound or the achieved shifted reflection.
     No plotting or file writes. Invalid settings raise ValueError.
     """
     bounds = np.array(bounds, dtype=float, copy=True)
@@ -349,6 +374,14 @@ def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
             or not isinstance(pml_cells, (int, np.integer)) or pml_cells < 0):
         raise ValueError("pml_cells must be a nonnegative integer.")
     if pml_cells:
+        if pml_type not in ("pml", "cpml"):
+            raise ValueError('pml_type must be "pml" or "cpml".')
+        if pml_type == "cpml":
+            for name, value, lower in (("cpml_kappa_max", cpml_kappa_max, 1),
+                                        ("cpml_alpha_max", cpml_alpha_max, 0)):
+                if (np.ndim(value) != 0 or np.iscomplexobj(value)
+                        or not np.isfinite(value) or value < lower):
+                    raise ValueError(f"{name} must be a finite scalar >= {lower}.")
         if 2 * pml_cells >= min(cells):
             raise ValueError("PML must leave an interior: 2*pml_cells < min(cells).")
         if (isinstance(pml_order, (bool, np.bool_))
@@ -419,15 +452,37 @@ def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
                 sigma_max = np.full(3, float(sigma_max))
             if sigma_max.shape != (3,) or not np.isfinite(sigma_max).all() or np.any(sigma_max < 0):
                 raise ValueError("pml_sigma_max must be nonnegative and finite, scalar or length 3.")
-        e_coefficients = _pml_coefficients(
-            e_coordinates, physical_bounds, thickness, sigma_max, pml_order, epsilon_background, dt)
-        h_coefficients = _pml_coefficients(
-            h_coordinates, physical_bounds, thickness, sigma_max, pml_order, epsilon_background, dt)
-        auxiliary_d = tuple(np.zeros_like(value) for value in electric)
-        auxiliary_b = tuple(np.zeros_like(value) for value in magnetic)
-        pml_info = dict(cells=pml_cells, order=pml_order, thickness=thickness,
+        if pml_type == "pml":
+            e_coefficients = _pml_coefficients(
+                e_coordinates, physical_bounds, thickness, sigma_max, pml_order, epsilon_background, dt)
+            h_coefficients = _pml_coefficients(
+                h_coordinates, physical_bounds, thickness, sigma_max, pml_order, epsilon_background, dt)
+            auxiliary_d = tuple(np.zeros_like(value) for value in electric)
+            auxiliary_b = tuple(np.zeros_like(value) for value in magnetic)
+        else:
+            # E curls update only these PEC-interior edges; H uses full face grids.
+            e_curl_coordinates = []
+            for component, xyz in enumerate(e_coordinates):
+                cropped = []
+                for axis, coordinate in enumerate(xyz):
+                    selection = [slice(None)]*3
+                    if axis != component:
+                        selection[axis] = slice(1, -1)
+                    cropped.append(coordinate[tuple(selection)])
+                e_curl_coordinates.append(cropped)
+            e_memory = cpml.make_memory(e_curl_coordinates, physical_bounds, thickness,
+                sigma_max, pml_order, epsilon_background, dt, cpml_kappa_max, cpml_alpha_max)
+            h_memory = cpml.make_memory(h_coordinates, physical_bounds, thickness,
+                sigma_max, pml_order, epsilon_background, dt, cpml_kappa_max, cpml_alpha_max)
+            alignment = dict(cpml_memory=h_memory)
+        pml_info = dict(type=pml_type, cells=pml_cells, order=pml_order, thickness=thickness,
                         sigma_max=sigma_max.copy(), theoretical_reflection=np.exp(
                             -2 * impedance * sigma_max * thickness / (pml_order + 1)))
+        if pml_type == "cpml":
+            pml_info.update(kappa_max=float(cpml_kappa_max), alpha_max=float(cpml_alpha_max),
+                            memory_values=tuple(sum(term["psi"].size for component in memory
+                                                    for term in component)
+                                                for memory in (e_memory, h_memory)))
     if on_frame is not None:
         on_frame(0.0, electric, tuple(centers), magnetic)
 
@@ -437,8 +492,11 @@ def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
     # 2. Advance all six field components, then enforce the boundary condition.
     for n in range(steps):
         # H^(n+1/2) = H^(n-1/2) - dt/mu * curl(E^n)
-        curl_x, curl_y, curl_z = curl_e(electric, spacing)
-        if pml_cells:
+        if pml_cells and pml_type == "cpml":
+            curl_x, curl_y, curl_z = cpml.curl_e(electric, spacing, h_memory)
+        else:
+            curl_x, curl_y, curl_z = curl_e(electric, spacing)
+        if pml_cells and pml_type == "pml":
             auxiliary_b, magnetic = _pml_step(
                 magnetic, auxiliary_b, (-curl_x, -curl_y, -curl_z), h_coefficients, dt, mu_fields)
             alignment = dict(pml_b=auxiliary_b, pml_coefficients=h_coefficients)
@@ -451,8 +509,11 @@ def solve(bounds, cells, end_time, cfl=0.8, current_density=None,
         jx, jy, jz = current
 
         # E^(n+1) = E^n + dt/epsilon * (curl(H^(n+1/2)) - J^(n+1/2))
-        curl_x, curl_y, curl_z = curl_h(magnetic, spacing)
-        if pml_cells:
+        if pml_cells and pml_type == "cpml":
+            curl_x, curl_y, curl_z = cpml.curl_h(magnetic, spacing, e_memory)
+        else:
+            curl_x, curl_y, curl_z = curl_h(magnetic, spacing)
+        if pml_cells and pml_type == "pml":
             auxiliary_d, electric = _pml_step(
                 electric, auxiliary_d, (curl_x-jx, curl_y-jy, curl_z-jz),
                 e_coefficients, dt, epsilon_fields)

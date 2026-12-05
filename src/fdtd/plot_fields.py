@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from figure_style import (
     scientific_plot, save_figure, SCIENTIFIC_STYLE, material_label, sphere_sampling_label, COLORS,
+    boundary_label,
 )
 
 
@@ -197,7 +198,7 @@ def field_view(result, maximum, kind="E", component=SLICE_COMPONENT):
         "kind": kind,
         "component": component,
         "material_note": material_label(result),
-        "boundary_label": ("PML" if "pml" in result else "PEC"),
+        "boundary_label": boundary_label(result if "pml" in result or "pml_type" in result else "pec"),
     }
 
 
@@ -332,7 +333,7 @@ def save_final_comparison(pml, reference, output_dir=None):
         "signed_field", ["#2166AC", "#F7F7F7", "#B2182B"], N=257,
     )
     fig, axes = plt.subplots(1, 2, figsize=(9, 4), layout="constrained")
-    for ax, values, title in zip(axes, (small, large), ("PML", "Reference")):
+    for ax, values, title in zip(axes, (small, large), (boundary_label(pml), "Reference")):
         image = ax.pcolormesh(x, y, values.T, shading="nearest",
                               cmap=colors, vmin=-maximum, vmax=maximum)
         ax.set(title=title, xlabel="$x$", ylabel="$y$",
@@ -350,7 +351,7 @@ def save_final_comparison(pml, reference, output_dir=None):
 
 
 @scientific_plot
-def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, output_dir=None, *, material_note=None):
+def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, output_dir=None, *, material_note=None, boundary=None):
     """Save error/reference norms on log axes, separately for E and H.
 
     D_F(t) = ||F_pml(t) - F_ref(t)||_2; A_F(t) = ||F_ref(t)||_2.
@@ -376,7 +377,7 @@ def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, ou
             ax.set(yscale="log", xlabel="Time $t$ (solver units)", ylabel="Discrete $L^2$ norm", title=kind)
             ax.grid(alpha=0.2)
             ax.legend()
-        fig.suptitle("Error vs reference field")
+        fig.suptitle(f"{boundary_label(boundary)} vs reference field")
         if output_dir is None:
             output_dir = Path(__file__).resolve().parents[1] / "outputs"
         path = Path(output_dir) / "pml_error_norms.png"
@@ -387,7 +388,7 @@ def save_error_norms(times, absolute_E, absolute_H, reference_E, reference_H, ou
 
 
 @scientific_plot
-def save_error_history(times, error_E, error_H, output_dir=None, *, material_note=None):
+def save_error_history(times, error_E, error_H, output_dir=None, *, material_note=None, boundary=None):
     """Save peak-normalized L2 errors versus solver time; NaNs are gaps."""
     import matplotlib
     matplotlib.use("Agg")
@@ -397,7 +398,7 @@ def save_error_history(times, error_E, error_H, output_dir=None, *, material_not
         fig, ax = plt.subplots(figsize=(8, 4.5), layout="constrained")
         ax.plot(times, error_E, color=COLORS[0], label="E")
         ax.plot(times, error_H, color=COLORS[1], linestyle="--", label="H")
-        ax.set(xlabel="Time $t$ (solver units)", ylabel="Peak-normalized $L^2$ error", title="PML vs reference")
+        ax.set(xlabel="Time $t$ (solver units)", ylabel="Peak-normalized $L^2$ error", title=f"{boundary_label(boundary)} vs reference")
         ax.ticklabel_format(axis="y", style="sci", scilimits=(-2, 2))
         ax.grid(alpha=0.2)
         ax.legend()
@@ -487,7 +488,7 @@ def save_exterior_fields(exterior, output_dir=None):
             ax.ticklabel_format(axis="y", style="sci", scilimits=(-3, 3))
         axes[-1].set_xlabel("Time $t$ (solver units)")
         coordinates = ", ".join(f"{value:g}" for value in exterior["point"])
-        axes[0].set_title(rf"Exterior field | $\mathbf{{x}}=({coordinates})$")
+        axes[0].set_title(rf"Exterior field | $\mathbf{{x}}=({coordinates})$ | " + boundary_label(exterior))
         if output_dir is None:
             output_dir = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
         path = Path(output_dir) / "near_to_far_field.png"
@@ -543,7 +544,7 @@ def save_reconstruction_error(comparison, output_dir=None, log_decades=8, refere
         grid_note = rf" | $N={int(comparison['grid_n'])}$" if "grid_n" in comparison else ""
         title = rf"Reconstruction vs {reference_label} | $\mathbf{{x}}=({coordinates})$" + grid_note
         sampling = sphere_sampling_label(comparison) if "grid_n" in comparison else ""
-        fig.suptitle("\n".join(filter(None, (title, sampling))))
+        fig.suptitle("\n".join(filter(None, (title, sampling, boundary_label(comparison)))))
         if output_dir is None:
             output_dir = Path(__file__).resolve().parents[1] / "outputs" / "near_to_far_field"
         path = Path(output_dir) / "reconstruction_error.png"
@@ -582,7 +583,7 @@ def save_dipole_comparison(comparison, output_dir, method_label="Integral"):
         grid_note = rf" | $N={int(comparison['grid_n'])}$" if "grid_n" in comparison else ""
         title = rf"Electric dipole | $\mathbf{{x}}=({coordinates})$" + grid_note
         sampling = sphere_sampling_label(comparison) if "grid_n" in comparison else ""
-        fig.suptitle("\n".join(filter(None, (title, sampling))))
+        fig.suptitle("\n".join(filter(None, (title, sampling, boundary_label(comparison)))))
         path = Path(output_dir) / "dipole_fields.png"
         path.parent.mkdir(parents=True, exist_ok=True)
         save_figure(fig, path, material=comparison)
@@ -615,7 +616,7 @@ def save_fdtd_dipole_error(comparison, output_dir):
             ax.grid(alpha=.2)
             ax.legend()
         title = rf"FDTD vs exact | $N={int(comparison['grid_n'])}$ | Peak-normalized errors"
-        fig.suptitle("\n".join(filter(None, (title, sphere_sampling_label(comparison)))))
+        fig.suptitle("\n".join(filter(None, (title, sphere_sampling_label(comparison), boundary_label(comparison)))))
         path = Path(output_dir)/"fdtd_dipole_error.png"
         path.parent.mkdir(parents=True, exist_ok=True)
         save_figure(fig, path, material=comparison)

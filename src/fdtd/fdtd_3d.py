@@ -62,6 +62,9 @@ REFERENCE_HALF_WIDTH = 1.5 # the reference run uses a larger box to avoid reflec
 # PML occupies these outer cells INSIDE the box; the outer wall stays PEC.
 # Keep the current source inside [min+PML_CELLS*d, max-PML_CELLS*d].
 USE_PML =True             # False reproduces the original PEC-only solver.
+PML_TYPE = "cpml"         # "cpml" (default) or "pml" (original Jin auxiliary-field method).
+CPML_KAPPA_MAX = 1.0      # >=1; increase to try additional real coordinate stretching.
+CPML_ALPHA_MAX = 0.05     # >=0, same units as electric PML sigma; graded down toward the wall.
 PML_length = 0.4             # Physical length of the PML layer.
 PML_CELLS = pml_length_to_cells(PML_length, (X_RANGE, Y_RANGE, Z_RANGE), (NX, NY, NZ))
 PML_ORDER = 3               # m in sigma(l) = sigma_max * (l/L)**m.
@@ -88,7 +91,7 @@ SPHERE_CENTER = (0.0, 0.0, 0.0)
 SPHERE_RADIUS = 0.3
 SPHERE_EPSILON = 1.5
 DEFAULT_EPSILON = 1.0
-EPSILON_SMOOTHING_SIGMA = 0.025  # Physical length; 0 keeps the sharp interface. Example: 0.02.
+EPSILON_SMOOTHING_SIGMA = 0.01  # Physical length; 0 keeps the sharp interface. Example: 0.02.
 
 
 def epsilon(x, y, z, default=False):
@@ -304,7 +307,8 @@ def configure_grid(settings=None, *, waveform_function=None, pulse_duration=None
     print(f"Phase tolerance={phase_tol_deg:g} deg over L={distance:g}")
     print(f"h_limit={h_limit:.8g}; actual h={spacing:.8g}; cells={cells}")
     if pml_cells:
-        print(f"PML: {pml_cells} cells, actual thickness={pml_cells*spacing:.8g}")
+        absorber = settings.get("pml_type", "cpml").upper()
+        print(f"{absorber}: {pml_cells} cells, actual thickness={pml_cells*spacing:.8g}")
     return dict(cutoff=cutoff, c_min=c_min, c_max=c_max, h_limit=h_limit,
                 spacing=spacing, cells=cells, pml_cells=pml_cells,
                 phase_tol_deg=phase_tol_deg, propagation_distance=distance)
@@ -330,6 +334,9 @@ def get_simulation_settings():
         pml_order=PML_ORDER,
         pml_reflection=PML_TARGET_REFLECTION,
         pml_sigma_max=PML_SIGMA_MAX,
+        pml_type=PML_TYPE,
+        cpml_kappa_max=CPML_KAPPA_MAX,
+        cpml_alpha_max=CPML_ALPHA_MAX,
     )
 
 
@@ -382,8 +389,9 @@ def main(output_dir=None):
     print(f"Grid: {NX} x {NY} x {NZ}; steps: {result['steps']}")
     print(f"Normalized dx,dy,dz: {result['spacing']}; dt: {result['dt']:.6g}")
     if USE_PML:
-        print(f"PML + PEC; physical bounds: {result['physical_bounds'].tolist()}")
-        print(f"Normalized PML sigma_max (x,y,z): {result['pml']['sigma_max']}")
+        absorber = result['pml']['type'].upper()
+        print(f"{absorber} + PEC outer wall; physical bounds: {result['physical_bounds'].tolist()}")
+        print(f"Normalized {absorber} sigma_max (x,y,z): {result['pml']['sigma_max']}")
     else:
         print("PEC-only reflecting walls")
     for kind in ("E", "H"):

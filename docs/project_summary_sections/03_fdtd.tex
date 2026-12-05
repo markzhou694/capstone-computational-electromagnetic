@@ -150,44 +150,72 @@ it satisfies the CFL condition on the finest grid.
 
 \subsection{Material assignment}
 
-The piecewise-constant permittivity in (1.1)
-is sampled directly at the corresponding Yee
-locations. Let $\mathbf{q}^{E_\alpha}_{ijk}$
-denote the spatial location of component $E_\alpha$.
-We assign
-
-\begin{equation}
-\varepsilon_\alpha(i,j,k)
-=
-\begin{cases}
-\varepsilon_m,
-& \mathbf{q}^{E_\alpha}_{ijk}\in\Omega_m,\\
-1,
-& \mathbf{q}^{E_\alpha}_{ijk}\notin\Omega_m,
-\end{cases}
-\end{equation}
-
-and evaluate the prescribed volume current at the
-same locations:
-
+We first sample the piecewise-smooth permittivity in \eqref{1.1}
+at each electric component's Yee locations,
+\[
+\varepsilon_\alpha^*(i,j,k)
+=\varepsilon\!\left(\mathbf q^{E_\alpha}_{ijk}\right),
+\qquad \alpha\in\{x,y,z\}.
+\]
+We evaluate the prescribed current at the same locations,
 \[
 J_\alpha^{n+1/2}(i,j,k)
-=
-J_\alpha\left(
-\mathbf{q}^{E_\alpha}_{ijk},
-(n+\tfrac12)\Delta t
-\right).
+=J_\alpha\!\left(\mathbf q^{E_\alpha}_{ijk},
+                 (n+\tfrac12)\Delta t\right).
 \]
+Pointwise sampling can introduce errors near material interfaces,
+which may reduce the global convergence order.
 
-Since the material interface is represented by
-pointwise sampling on a Cartesian grid rather
-than an interface-fitted discretization, additional
-errors may arise near discontinuities of
-$\varepsilon$. Consequently, the second-order
-accuracy in homogeneous regions does not
-necessarily imply second-order global convergence
-for the variable-dielectric problem.
+We optionally smooth the permittivity by Gaussian averaging.
+For physical width $\sigma_\varepsilon>0$, the continuous form is
+\[
+\varepsilon_{\sigma_\varepsilon}(\x)
+=1+\int_{\mathbb R^3}G_{\sigma_\varepsilon}(\x-\y)
+                       [\varepsilon(\y)-1]\dd\y,
+\qquad
+G_{\sigma_\varepsilon}(\x)
+=\frac{e^{-|\x|^2/(2\sigma_\varepsilon^2)}}
+       {(2\pi\sigma_\varepsilon^2)^{3/2}}.
+\]
+Each value is replaced by a weighted average of nearby values.
+The Gaussian gives the largest weight to the point itself and
+smaller weights to points farther away.
 
+On the cubic grid, we truncate the kernel at about
+$4\sigma_\varepsilon$ in each coordinate direction and normalize
+the one-dimensional weights,
+\[
+K=\left\lfloor\frac{4\sigma_\varepsilon}{h}+\frac12\right\rfloor,
+\qquad
+g_a=e^{-(ah)^2/(2\sigma_\varepsilon^2)},
+\qquad
+w_a=\frac{g_a}{\displaystyle\sum_{b=-K}^{K}g_b},
+\quad -K\le a\le K.
+\]
+The three-dimensional weight is the product $w_a w_b w_c$, giving
+\begin{equation}
+\varepsilon_\alpha(i,j,k)
+=1+\sum_{a,b,c=-K}^{K}w_a w_b w_c
+ \bigl[\varepsilon_\alpha^*(i-a,j-b,k-c)-1\bigr].
+\end{equation}
+The weights sum to one. Since the Gaussian is separable, we compute
+this average by applying the same one-dimensional filter along $x$,
+$y$, and $z$. The filter is applied independently on the three
+electric component grids, once before time stepping.
+
+The contrast $\varepsilon_\alpha^*-1$ is extended by zero beyond the
+grid. We choose the smoothing width so that the resulting discrete
+material contrast remains inside the sampling sphere and clear of
+the PML. For $\sigma_\varepsilon=0$, we use
+$\varepsilon_\alpha=\varepsilon_\alpha^*$ directly. If
+$\sigma_\varepsilon\ll h$, the neighboring weights become very
+small and the averaging has little effect.
+
+Smoothing replaces the material jump with a gradual transition and
+changes the permittivity distribution. We keep $\sigma_\varepsilon$
+fixed in physical units across refinement grids, so the convergence
+study concerns the smoothed material problem at a fixed smoothing
+scale. The effect of the smoothing width is assessed separately.
 
 \subsection{PML}
 

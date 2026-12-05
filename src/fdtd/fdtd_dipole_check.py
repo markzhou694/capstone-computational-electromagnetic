@@ -1,19 +1,18 @@
 """Validate Yee FDTD -> sphere E/H -> retarded integral against exact fields.
 
-Run this file to compare far-field errors across grids and observation directions.
-direction_errors.pdf at the output root contains every observation direction.
-direction_orders.csv reports the log-log slope of the relative time-L2 error
-versus actual grid spacing for each direction and field, using all grid levels.
-Random directions reuse each grid's sphere data. Their plots and tables are
-saved separately under random_seed<seed>_n<count>.
+Run this file to compare exact and reconstructed fields at several distances
+and directions. Each grid is solved once. Its sphere histories serve every
+observer. The output includes convergence.pdf, distance_errors.pdf, and
+orders.csv with a log-log fit of the relative time-L2 error against h for
+each observation point and field.
 Sphere histories are saved under surfaces/ after each solve. Reconstruct them
 again with --surface-files file1.npz file2.npz --output-dir output_folder.
 The benchmark is a point electric dipole in a homogeneous unbounded medium.
 It uses the existing solver, spatial interpolation and retarded integral.
 Finite-grid source deposition and PML error are INCLUDED in this comparison.
 The separate analytic_dipole_check.py still tests integration alone.
-POINT is an in-box direct probe; FAR_POINT is an exterior exact-field check.
-The script runs a far-field grid refinement by default. run_check() provides the near check.
+run_check() provides an in-box probe comparison. run_refinement() retains
+the original single-distance benchmark at the radius of FAR_POINT.
 """
 
 from importlib import import_module
@@ -22,7 +21,7 @@ import numpy as np
 import fdtd_3d
 import freq
 from analytic_dipole_check import dipole_moment, dipole_fields
-from figure_style import sphere_sampling_label
+from figure_style import sphere_sampling_label, boundary_label
 from field_extraction import trilinear
 from run_metrics import timed_solve
 from plot_fields import save_dipole_comparison, save_reconstruction_error
@@ -37,6 +36,9 @@ CFL = 0.7                   # dt <= CFL*h/(c*sqrt(3)); final time is reached exa
 PML_LENGTH = 0.4             # Thickness inside each wall; rounded up to whole cells.
 PML_ORDER = 3
 PML_REFLECTION = 1e-10       # Design target, not a bound on numerical reflection.
+PML_TYPE = "cpml"           # Set "pml" to reproduce the original absorber.
+CPML_KAPPA_MAX = 1.0
+CPML_ALPHA_MAX = 0.05
 EPSILON = 1.0
 MU = 1.0                    # Uniform medium; c = 1/sqrt(EPSILON*MU).
 CENTER = (0.0, 0.0, 0.0)
@@ -45,14 +47,15 @@ PULSE_DURATION = 1.0
 RADIUS = 0.325               # Sphere centered on the dipole.
 POINT = (0.45, 0.10, 0.05)  # Outside sphere, inside physical box for the direct probe.
 FAR_POINT = (100.0, 100.0, 100.0)  # Exact-field validation outside the FDTD box; no direct probe.
-# Additional observation directions, at the same distance from CENTER as FAR_POINT.
+OBSERVER_DISTANCES = (0.5, 1.0, 5.0, 10.0, 100.0)  # Radii measured from CENTER.
+# Additional observation directions used at every radius.
 EXTRA_DIRECTIONS = ((2, 3, 1), (3, -2, 1))
 RANDOM_DIRECTION_COUNT = 6   # Set to zero to run only the prescribed observers.
 RANDOM_DIRECTION_SEED = 2026
 N_THETA = 1024              # Sphere integration counts; independent of GRID_N.
 N_PHI = 1024
 T_END = 1.5
-REFINEMENT_CELL_OFFSETS = (0, 128,  256)  # Added to the planned base count per axis.
+REFINEMENT_CELL_OFFSETS = (0, 16, 32, 56, 80, 104, 128)  # Base 128 gives 128, 144, 160, 184, 208, 232, 256.
 REFINEMENT_N_THETA, REFINEMENT_N_PHI = 128,128  # Fixed across the refinement sweep.
 TAIL_DELAY = 0.05  # Start measuring after the exact pulse ends plus this delay.
 
@@ -79,7 +82,8 @@ def configure_grid(half_width=BOX_HALF_WIDTH):
             not np.isfinite([EPSILON, MU]).all() or min(EPSILON, MU) <= 0):
         raise ValueError('Exact dipole validation requires uniform positive scalar epsilon and mu.')
     settings = dict(bounds=[(-half_width, half_width)]*3, cells=(INITIAL_N,)*3,
-                    epsilon=EPSILON, mu=MU, cfl=CFL, end_time=T_END, pml_cells=1)
+                    epsilon=EPSILON, mu=MU, cfl=CFL, end_time=T_END, pml_cells=1,
+                    pml_type=PML_TYPE)
     print('Dipole grid: FFT of p_dot(t); phase distance L=RADIUS.', flush=True)
     plan = fdtd_3d.configure_grid(
         settings, waveform_function=current_waveform, pulse_duration=PULSE_DURATION,
@@ -90,7 +94,7 @@ def configure_grid(half_width=BOX_HALF_WIDTH):
                 pml_cells=fdtd_3d.pml_length_to_cells(PML_LENGTH, settings['bounds'], (count,)*3),
                 energy_fraction=freq.ENERGY_FRACTION)
     print(f"Final even grid: cells={plan['cells']}; h={plan['spacing']:.8g}; "
-          f"PML cells={plan['pml_cells']}", flush=True)
+          f"{PML_TYPE.upper()} cells={plan['pml_cells']}", flush=True)
     return plan
 
 
@@ -210,11 +214,13 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
         return dipole_current(x, y, z, time, h, dt)
 
     print(f"FDTD: {grid_n}^3, box=[{-half_width:g},{half_width:g}]^3, h={h:g}, dt={dt:.6g}", flush=True)
-    print(f"PML length={pml_cells*h:g}; sphere R={RADIUS:g}, {n_theta*n_phi} samples", flush=True)
+    print(f"{PML_TYPE.upper()} length={pml_cells*h:g}; sphere R={RADIUS:g}, {n_theta*n_phi} samples", flush=True)
     result = timed_solve("Dipole FDTD", bounds=[(-half_width, half_width)]*3,
                          cells=(grid_n,)*3, end_time=T_END, time_steps=time_steps, cfl=CFL,
                          epsilon=EPSILON, mu=MU, current_density=current,
                          pml_cells=pml_cells, pml_order=PML_ORDER, pml_reflection=PML_REFLECTION,
+                         pml_type=PML_TYPE, cpml_kappa_max=CPML_KAPPA_MAX,
+                         cpml_alpha_max=CPML_ALPHA_MAX,
                          on_frame=record, frame_every=1)
     for key, values in surface.items():
         if isinstance(values, list):
@@ -224,6 +230,9 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
                    wall_seconds=result["performance"]["wall_seconds"],
                    moment=np.asarray(P0), pulse_duration=PULSE_DURATION,
                    cfl=CFL, pml_order=PML_ORDER, pml_reflection=PML_REFLECTION)
+    surface.update(pml_type=result["pml"]["type"],
+                   cpml_kappa_max=result["pml"].get("kappa_max", 1.),
+                   cpml_alpha_max=result["pml"].get("alpha_max", 0.))
     if plan is not None:
         surface.update({'grid_config_'+key: value for key, value in plan.items()})
     return surface  # Full-grid final E/H can now be released.
@@ -258,7 +267,33 @@ def load_surface(path):
     missing = required - surface.keys()
     if missing:
         raise ValueError(f"Missing sphere data in {path}: {', '.join(sorted(missing))}")
+    # Archives created before CPML used Jin's PML. Never relabel them as CPML.
+    surface.setdefault("pml_type", np.asarray("pml" if float(surface["pml_length"]) > 0 else "pec"))
+    surface.setdefault("cpml_kappa_max", np.asarray(1.))
+    surface.setdefault("cpml_alpha_max", np.asarray(0.))
     return surface
+
+
+def boundary_signature(surface):
+    """Identify the saved absorber; older positive-thickness records used Jin PML."""
+    method = str(surface.get("pml_type", "pml" if float(surface.get("pml_length", 0)) > 0 else "pec"))
+    if method == "cpml":
+        return method, float(surface["cpml_kappa_max"]), float(surface["cpml_alpha_max"])
+    return (method,)
+
+
+def validate_surface_boundaries(paths):
+    """Return the common saved absorber signature, or None for an empty list."""
+    signatures = []
+    for path in paths:
+        with np.load(path, allow_pickle=False) as data:
+            metadata = {key: data[key] for key in
+                        ("pml_type", "pml_length", "cpml_kappa_max", "cpml_alpha_max") if key in data}
+        signatures.append(boundary_signature(metadata))
+    if signatures and any(item != signatures[0] for item in signatures):
+        raise ValueError("Refinement files use different absorbers or CPML parameters: "
+                         f"{signatures}. Use one boundary method for the whole refinement study.")
+    return signatures[0] if signatures else None
 
 
 def run_check(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
@@ -298,6 +333,8 @@ def run_check(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     result.update(center=np.asarray(CENTER), radius=RADIUS, moment=np.asarray(P0),
                   pulse_duration=PULSE_DURATION,
                   pml_order=PML_ORDER, pml_reflection=PML_REFLECTION, cfl=CFL)
+    result.update({key: surface[key] for key in
+                   ("pml_type", "cpml_kappa_max", "cpml_alpha_max") if key in surface})
     result.update({key: surface[key] for key in ("n_theta", "n_phi") if key in surface})
     result.update({key: value for key, value in surface.items() if key.startswith('grid_config_')})
     return result
@@ -339,9 +376,11 @@ def check_far_field(surface, point=FAR_POINT):
     result.update(grid_n=surface['grid_n'], h=surface['h'], dt=surface['dt'],
                   radius=surface['radius'], center=center, moment=moment,
                   pulse_duration=duration, distance=distance, time_shift=delay)
+    result.update({key: surface[key] for key in
+                   ("pml_type", "cpml_kappa_max", "cpml_alpha_max") if key in surface})
     result.update({key: surface[key] for key in ("n_theta", "n_phi") if key in surface})
     result.update({key: value for key, value in surface.items() if key.startswith('grid_config_')})
-    print(f'Far point={point}; distance/R={distance/surface["radius"]:.3f}; '
+    print(f'Observer={point}; d={distance:.6g}; d/R={distance/surface["radius"]:.3f}; '
           f'observation window=[{times[0]:.6g}, {times[-1]:.6g}]', flush=True)
     return result
 
@@ -408,7 +447,7 @@ def plot_refinement(results, output_dir):
         handles, labels = axes[0, 0].get_legend_handles_labels()
         fig.legend(handles, labels, loc="outside lower center", ncol=4 if common_sampling else 2)
         point = ",".join(f"{value:g}" for value in first["point"])
-        details = [rf"$\mathbf{{x}}_{{\rm obs}}=({point})$", medium_label(first)]
+        details = [rf"$\mathbf{{x}}_{{\rm obs}}=({point})$", medium_label(first), boundary_label(first)]
         if common_sampling and sampling[0]:
             details.append(sampling[0])
         fig.suptitle("Reconstruction error during and after the pulse\n" + "    ".join(details))
@@ -469,7 +508,7 @@ def plot_direction_errors(results_by_point, directions, output_dir, *, random_se
         axes[0].set_ylabel(r"Relative time-$L^2$ error (%)")
         fig.legend(axes[0].lines, legend_labels, loc="outside lower center",
                    ncol=min(3, len(directions)), title="Observation direction")
-        details = [medium_label(first), sphere_sampling_label(first, show_total=False)]
+        details = [medium_label(first), sphere_sampling_label(first, show_total=False), boundary_label(first)]
         title = "Far-field convergence along observation directions"
         if random_seed is not None:
             title = "Far-field convergence along random directions"
@@ -484,16 +523,28 @@ def plot_direction_errors(results_by_point, directions, output_dir, *, random_se
     return paths
 
 
+def refinement_grid_counts():
+    """Return cells per axis after adding the refinement offsets to the base grid."""
+    base_count = configure_grid(BOX_HALF_WIDTH)["cells"][0] if GRID_N is None else GRID_N
+    return [base_count + offset for offset in REFINEMENT_CELL_OFFSETS]
+
+
+def refinement_output_dir():
+    """Choose the observer-study directory for the configured absorbing boundary."""
+    from plot_dipole_observer_sweep import study_output_dir
+    return study_output_dir(PML_TYPE)
+
+
 def run_refinement(output_dir=None, *, surface_files=None):
     """Compare far fields from new solves or previously saved sphere files."""
     paths = [Path(path) for path in surface_files] if surface_files else []
     if paths:
+        validate_surface_boundaries(paths)
         with np.load(paths[0], allow_pickle=False) as data:
             center, radius = np.asarray(data["center"]), float(data["radius"])
         runs = paths
     else:
-        base_count = configure_grid(BOX_HALF_WIDTH)["cells"][0] if GRID_N is None else GRID_N
-        runs = [base_count + offset for offset in REFINEMENT_CELL_OFFSETS]
+        runs = refinement_grid_counts()
         center, radius = np.asarray(CENTER, dtype=float), RADIUS
     if output_dir is None:
         output_dir = Path(__file__).resolve().parents[1] / "outputs/fdtd_dipole/far_grid_refinement"
@@ -588,9 +639,11 @@ def run_refinement(output_dir=None, *, surface_files=None):
 
 if __name__ == "__main__":
     import argparse
+    from dipole_observer_sweep import run_observer_sweep
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--surface-files", nargs="+", type=Path,
                         help="reuse saved sphere histories for exterior reconstruction")
     parser.add_argument("--output-dir", type=Path, help="directory for reconstruction results")
+    parser.add_argument("--distances", nargs="+", type=float, help="observer radii from the source center")
     args = parser.parse_args()
-    run_refinement(args.output_dir, surface_files=args.surface_files)
+    run_observer_sweep(args.output_dir, surface_files=args.surface_files, distances=args.distances)

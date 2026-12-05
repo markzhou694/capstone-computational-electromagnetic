@@ -18,9 +18,9 @@ import field_extraction
 from yee_solver import solve
 from field_extraction import trilinear
 from sphere_error_analysis import sphere_quadrature
-from figure_style import scientific_plot, save_figure, COLORS, FIELD_LABELS, material_label
+from figure_style import scientific_plot, save_figure, COLORS, FIELD_LABELS, material_label, boundary_label
 
-REFINEMENT_RATIO = 1.25  # Targets: 1, r, r**2; actual spacings account for even rounding.
+REFINEMENT_RATIO = 1.05  # Targets: 1, r, r**2; actual spacings account for even rounding.
 
 OUTPUT_DIR = Path(__file__).resolve().parents[1]/'outputs'/'nonuniform_sphere_convergence'
 LABELS = ('E', 'H', 'Et', 'Ht')
@@ -133,9 +133,10 @@ def configure_grid():
     dt=settings['end_time']/steps
     print(f'Target refinement ratio={REFINEMENT_RATIO:g}; common dt={dt:.8g}, Nt={steps}',flush=True)
     print('Fixed physical bounds:',physical.tolist(),'; sphere radius:',radius,flush=True)
+    absorber = settings.get('pml_type', 'cpml').upper() if settings['pml_cells'] else 'PEC'
     for mesh in meshes:
         print('Actual cells:',mesh['cells'],'; h:',mesh['spacing'],
-              '; PML thickness:',mesh['pml_cells']*mesh['spacing'],flush=True)
+              f'; {absorber} thickness:',mesh['pml_cells']*mesh['spacing'],flush=True)
     return dict(settings=settings,grid_config=grid_config,meshes=meshes,
                 steps=steps,dt=dt,physical_bounds=physical,center=center,radius=radius,
                 n_theta=field_extraction.N_THETA,n_phi=field_extraction.N_PHI,
@@ -191,8 +192,9 @@ def run_level(plan, level, points):
               end="\n" if done==total else "",flush=True)
 
     settings.update(time_steps=steps,on_frame=record,frame_every=1,on_progress=progress)
-    print(f"cells={cells}, spacing={mesh['spacing']}, dt={plan['dt']:.8g}, Nt={steps}, PML cells={settings['pml_cells']}",flush=True)
-    print(f"{grid_label}: initializing fields and PML...",flush=True)
+    absorber = settings.get('pml_type', 'cpml').upper() if settings['pml_cells'] else 'PEC'
+    print(f"cells={cells}, spacing={mesh['spacing']}, dt={plan['dt']:.8g}, Nt={steps}, {absorber} cells={settings['pml_cells']}",flush=True)
+    print(f"{grid_label}: initializing fields and {absorber}...",flush=True)
     try:
         solution=solve(**settings)
     except BaseException:
@@ -203,6 +205,11 @@ def run_level(plan, level, points):
                 cells=np.asarray(cells),spacing=mesh['spacing'],bounds=mesh['bounds'],
                 dt=solution['dt'],steps=steps,pml_cells=settings['pml_cells'],
                 material_note=material_label(solution))
+    boundary = solution.get('pml', {})
+    default_method = settings.get('pml_type', 'cpml') if settings['pml_cells'] else 'pec'
+    result.update(pml_type=boundary.get('type', default_method),
+                  cpml_kappa_max=boundary.get('kappa_max', settings.get('cpml_kappa_max', 1.)),
+                  cpml_alpha_max=boundary.get('alpha_max', settings.get('cpml_alpha_max', .05)))
     if 'epsilon_fields' in solution:
         arrays = solution['epsilon_fields']
         result['epsilon_range'] = (min(a.min() for a in arrays), max(a.max() for a in arrays))
@@ -274,7 +281,7 @@ def compare_levels(results, normals, weights):
 
 @scientific_plot
 def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=None,
-               epsilon_range=None, sigma=None):
+               epsilon_range=None, sigma=None, boundary=None):
     """Plot differences with actual (Nx,Ny,Nz) counts, including PML cells.
 
     grid_cells contains the coarse, medium and fine counts from run results;
@@ -287,7 +294,8 @@ def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=No
         grid_names.append(f'${nx}^3$' if nx==ny==nz else f'${nx}\\times{ny}\\times{nz}$')
     coarse,medium,fine=grid_names
     pair_labels=(f'{coarse} vs {medium}',f'{medium} vs {fine}')
-    grid_note=f'Total cells (PML included): coarse {coarse}, medium {medium}, fine {fine}'
+    absorber = boundary_label(boundary)
+    grid_note=f'Total cells: coarse {coarse}, medium {medium}, fine {fine} | {absorber}'
     setup = material_note or ''
     if epsilon_range is not None:
         low, high = epsilon_range
@@ -314,10 +322,12 @@ def save_plots(times, table, curves, output_dir, *, grid_cells, material_note=No
     return paths
 
 
-def main():
+def main(output_dir=None):
     sigma = float(fdtd_3d.EPSILON_SMOOTHING_SIGMA)
     # Preserve the original sharp-interface output path.
-    output_dir = OUTPUT_DIR / f'sigma_{sigma}' if sigma else OUTPUT_DIR
+    if output_dir is None:
+        output_dir = OUTPUT_DIR / f'sigma_{sigma}' if sigma else OUTPUT_DIR
+    output_dir = Path(output_dir)
     print(f'Sphere refinement: Gaussian width={sigma:g}, angular grid='
           f'{field_extraction.N_THETA} x {field_extraction.N_PHI}', flush=True)
     plan=configure_grid()
@@ -353,7 +363,8 @@ def main():
     for path in save_plots(results[0]['times'],table,curves,output_dir,
                            grid_cells=[result['cells'] for result in results],
                            material_note=material_label(results[-1]),
-                           epsilon_range=results[-1].get('epsilon_range'), sigma=sigma): print('Saved:',path)
+                           epsilon_range=results[-1].get('epsilon_range'), sigma=sigma,
+                           boundary=results[-1]): print('Saved:',path)
     print('Data:',output_dir)
     return results,table
 
@@ -399,8 +410,12 @@ def run_exterior_refinement(output_dir=None):
                             directions=directions, sigma=sigma, cells=result['cells'],
                             spacing=result['spacing'], radius=plan['radius'],
                             n_theta=plan['n_theta'], n_phi=plan['n_phi'],
-                            material_note=result['material_note'])
+                            material_note=result['material_note'],
+                            pml_type=result['pml_type'],
+                            cpml_kappa_max=result['cpml_kappa_max'],
+                            cpml_alpha_max=result['cpml_alpha_max'])
         material_note = result['material_note']
+        absorber = boundary_label(result)
         del result, surface
 
     def time_norm(waveforms):
@@ -431,7 +446,7 @@ def run_exterior_refinement(output_dir=None):
     axes[0].set_ylabel('Relative time-$L^2$ difference (%)')
     axes[1].legend(title='Direction')
     fig.suptitle('Exterior reconstruction under grid refinement\n'
-                 + material_note + rf', $\sigma={sigma:g}$')
+                 + material_note + rf', $\sigma={sigma:g}$ | ' + absorber)
     save_figure(fig, output_dir / 'direction_differences', show_material=False)
     plt.close(fig)
     print('Saved exterior reconstructions and grid differences:', output_dir)
@@ -442,10 +457,14 @@ if __name__=='__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--exterior', action='store_true', help='compare reconstructed exterior E/H')
     parser.add_argument('--sigma', type=float, help='override the physical Gaussian width for this run')
+    parser.add_argument('--radius', type=float, help='use the same extraction radius across material runs; clearance is checked')
+    parser.add_argument('--output-dir', type=Path, help='save histories, plots and table in this directory')
     parser.add_argument('--n-theta', type=int, help='number of polar sampling rings')
     parser.add_argument('--n-phi', type=int, help='number of azimuthal samples per ring')
     parser.add_argument('--refinement-ratio', type=float, help='successive spatial refinement factor')
     args = parser.parse_args()
+    if args.radius is not None:
+        field_extraction.RADIUS = args.radius
     if args.n_theta is not None:
         field_extraction.N_THETA = args.n_theta
     if args.n_phi is not None:
@@ -455,6 +474,6 @@ if __name__=='__main__':
     if args.sigma is not None:
         fdtd_3d.EPSILON_SMOOTHING_SIGMA = args.sigma
     if args.exterior:
-        run_exterior_refinement()
+        run_exterior_refinement(args.output_dir)
     else:
-        main()
+        main(args.output_dir)

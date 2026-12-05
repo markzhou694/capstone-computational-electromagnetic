@@ -19,7 +19,7 @@ from pathlib import Path
 import numpy as np
 import fdtd_3d
 import yee_solver
-from figure_style import COLORS, material_label, save_figure, scientific_plot
+from figure_style import COLORS, material_label, save_figure, scientific_plot, boundary_label
 from field_extraction import sphere_points, trilinear
 from plot_fields import save_exterior_fields, save_reconstruction_error
 from run_metrics import timed_solve, timed_call
@@ -190,6 +190,9 @@ def record_surface(settings=None, radius=None, n_theta=16, n_phi=32, validation_
                   magnetic=np.array(magnetic_history), epsilon=epsilon, mu=mu,
                   material_note=material_label(result) + rf"; exterior $\varepsilon_b={epsilon:g}$",
                   dt=result["dt"], cells=np.array(result["cells"]), spacing=result["spacing"])
+    sphere.update(pml_type=result["pml"]["type"],
+                  cpml_kappa_max=result["pml"].get("kappa_max", 1.),
+                  cpml_alpha_max=result["pml"].get("alpha_max", 0.))
     if validation_point is not None:
         sphere.update(validation_point=validation_point,
                       probe_electric=np.array(probe_electric), probe_magnetic=np.array(probe_magnetic))
@@ -289,8 +292,12 @@ def reconstruct_fields(surface, point, times=None):
                   + (rho_m/r**2 + rho_m_dot/(c*r))[:, None]*u/mu)
         E_out += weights[q]/(4*np.pi) * E_term
         H_out += weights[q]/(4*np.pi) * H_term
-    return dict(times=times, electric=E_out, magnetic=H_out, point=point,
-                epsilon=epsilon, mu=mu, material_note=material_label(surface))
+    exterior = dict(times=times, electric=E_out, magnetic=H_out, point=point,
+                    epsilon=epsilon, mu=mu, material_note=material_label(surface))
+    for key in ('pml_type', 'cpml_kappa_max', 'cpml_alpha_max'):
+        if key in surface:
+            exterior[key] = surface[key]
+    return exterior
 
 
 def validate_reconstruction(surface):
@@ -328,7 +335,7 @@ def validate_reconstruction(surface):
 
 
 @scientific_plot
-def show_the_sphere(output_dir=None):
+def show_the_sphere(output_dir=None, *, pml_type=None):
     """Draw the radius-selection rule in 3D with illustrative lengths."""
     from itertools import product, combinations
     import matplotlib.pyplot as plt
@@ -336,6 +343,7 @@ def show_the_sphere(output_dir=None):
     from matplotlib.patches import Patch, Rectangle
     from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
+    absorber = boundary_label(fdtd_3d.PML_TYPE if pml_type is None else pml_type)
     # The material ellipsoid's farthest point is its positive x tip.
     r_src, r_mat, d_pml = 0.12, 0.43, 1.28
     h = 0.11 / np.sqrt(3)
@@ -392,7 +400,7 @@ def show_the_sphere(output_dir=None):
         geometry.text(0, 0, 0, r"$\mathbf{c}$", color="white", fontsize=9,
                       ha="center", va="center", zorder=4)
         geometry.set(xlim=(-wall, wall), ylim=(-wall, wall), zlim=(-wall, wall),
-                     title="Source, sampling sphere, and PML")
+                     title=f"Source, sampling sphere, and {absorber}")
         geometry.set_box_aspect((1, 1, 1), zoom=1.04)
         geometry.view_init(elev=22, azim=67)
         geometry.set_axis_off()
@@ -403,7 +411,7 @@ def show_the_sphere(output_dir=None):
         geometry.legend(handles=[
             Patch(facecolor=orange, label="Source support"),
             Patch(facecolor=material_color, label="Material contrast"),
-            Patch(facecolor=pml_color, label="PML (cutaway)"),
+            Patch(facecolor=pml_color, label=f"{absorber} (cutaway)"),
             Line2D([], [], color=ink, ls="--", label=r"Enclosure $r_{\rm enc}$"),
             Line2D([], [], color=blue, label=r"Sampling sphere $R$"),
         ], loc="upper center", bbox_to_anchor=(.5, 0), ncols=2)
@@ -422,7 +430,7 @@ def show_the_sphere(output_dir=None):
             ruler.text(right, level-.16, right_label, ha="center", va="top")
 
         ruler.text(.485, 3.10, "Material padding", ha="center", fontsize=10)
-        ruler.text(1.22, 3.10, "PML clearance", ha="center", fontsize=10)
+        ruler.text(1.22, 3.10, f"{absorber} clearance", ha="center", fontsize=10)
         distance_bar(r_mat, r_enc, 2.67, r"$r_{\rm mat}$", r"$r_{\rm enc}$")
         distance_bar(pml_limit, d_pml, 2.67, r"$d_{\rm PML}-\delta$", r"$d_{\rm PML}$")
         ruler.text(.60, 2.00, "Stencil clearance", ha="center", fontsize=10)

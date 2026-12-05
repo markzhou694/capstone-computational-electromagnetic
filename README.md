@@ -24,6 +24,11 @@ The example uses normalized units: epsilon=mu=1 and c=1/sqrt(mu*epsilon).
 Set the final time and current in `src/fdtd/fdtd_3d.py` using these units.
 A successful run saves PNG and GIF files in `src/outputs/`.
 
+Enabled absorbing layers now default to CPML. Set `PML_TYPE="pml"` to
+select the retained original PML, or use `pml_type` when calling the solver.
+See [CPML settings and validation](docs/CPML.md) for parameters, equations,
+saved-data compatibility, and measured reflection errors.
+
 ## Repository layout
 
 ```text

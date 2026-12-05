@@ -15,7 +15,7 @@ def print_progress(done, total, label="Run"):
           end="\n" if done == total else "", flush=True)
 
 
-def estimate_fdtd_flops(cells, steps, pml=False, aligned_outputs=1):
+def estimate_fdtd_flops(cells, steps, pml=False, aligned_outputs=1, *, cpml_memory_values=None):
     """Estimate core array arithmetic, NOT measured hardware FLOPs.
 
     Count each scalar +, -, *, / and unary negation as one operation.
@@ -26,6 +26,9 @@ def estimate_fdtd_flops(cells, steps, pml=False, aligned_outputs=1):
     per interior node. PEC updates cost 2/H and 3/E; PML costs 12/E or H
     including drive construction (the implementation updates the full box).
     Each time-aligned H output costs 7/H (PEC) or 19/H (PML).
+    For CPML supply (E_memory_values,H_memory_values): add five operations
+    per memory sample per update, plus H-memory prediction on aligned output.
+    CPML otherwise uses the ordinary Yee field-update estimate.
     Edit these counts if the solver equations or implementation change.
     """
     nx, ny, nz = map(int, cells)
@@ -34,9 +37,14 @@ def estimate_fdtd_flops(cells, steps, pml=False, aligned_outputs=1):
     E_interior = nx*(ny-1)*(nz-1) + (nx-1)*ny*(nz-1) + (nx-1)*(ny-1)*nz
     nodes = (nx-1)*(ny-1)*(nz-1)
     curls = 5 * (H + E_interior)
-    updates = 12*(E+H) if pml else 3*E + 2*H
+    legacy_pml = pml and cpml_memory_values is None
+    updates = 12*(E+H) if legacy_pml else 3*E + 2*H
     per_step = curls + updates + 10*nodes
-    alignment = (19 if pml else 7) * H * aligned_outputs
+    alignment = (19 if legacy_pml else 7) * H * aligned_outputs
+    if cpml_memory_values is not None:
+        e_memory, h_memory = cpml_memory_values
+        per_step += 5*(e_memory+h_memory)
+        alignment += 5*h_memory*aligned_outputs
     return int(steps * per_step + alignment)
 
 
@@ -65,7 +73,9 @@ def timed_solve(label, **settings):
     outputs = 1  # The returned final H is always aligned.
     if settings.get('on_frame') is not None:
         outputs += (steps + stride - 1) // stride
-    flops = estimate_fdtd_flops(result['cells'], steps, bool(settings.get('pml_cells', 0)), outputs)
+    memory = result.get('pml', {}).get('memory_values')
+    flops = estimate_fdtd_flops(result['cells'], steps, bool(settings.get('pml_cells', 0)), outputs,
+                                cpml_memory_values=memory)
     result['performance'] = dict(wall_seconds=seconds, estimated_core_flops=flops)
     print(f"{label}: estimated core FLOPs = {flops:,} ({flops/1e9:.3f} GFLOP)")
     return result
