@@ -1,6 +1,7 @@
 """Evaluate the exact and reconstructed dipole fields at several distances and directions.
 
-Running this file replays the saved sphere fields. Pass --distances or
+Running this file replays the archives in the boundary-specific study's
+surfaces directory, falling back to far_grid_refinement/surfaces. Pass --distances or
 --surface-files to select other observers or grids. Distances are measured
 from the source center in solver units. Use --plot-only to redraw saved
 observer waveforms. Run fdtd_dipole_check.py to record new sphere fields.
@@ -95,6 +96,13 @@ def save_tables(results, output_dir):
                header="distance,direction,ux,uy,uz,theta_deg,p_E,p_H")
 
 
+def configured_directions():
+    """Return the prescribed and seeded observation directions in study order."""
+    return np.vstack(((1, 1, 1), *dipole.EXTRA_DIRECTIONS,
+                      dipole.random_directions(dipole.RANDOM_DIRECTION_COUNT,
+                                               dipole.RANDOM_DIRECTION_SEED)))
+
+
 def run_observer_sweep(output_dir=None, *, surface_files=None, distances=None):
     """Record one sphere per Yee grid, or replay supplied files, then evaluate every observer."""
     distances = dipole.OBSERVER_DISTANCES if distances is None else distances
@@ -112,9 +120,7 @@ def run_observer_sweep(output_dir=None, *, surface_files=None, distances=None):
             output_dir = study_output_dir(method)
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    directions = np.vstack(((1, 1, 1), *dipole.EXTRA_DIRECTIONS,
-                            dipole.random_directions(dipole.RANDOM_DIRECTION_COUNT,
-                                                     dipole.RANDOM_DIRECTION_SEED)))
+    directions = configured_directions()
     results = []
     for item in grids_or_files:
         if surface_files is None:
@@ -143,6 +149,23 @@ def run_observer_sweep(output_dir=None, *, surface_files=None, distances=None):
     return results
 
 
+def saved_surface_files():
+    """Find completed archives in one refinement study without planning a new grid."""
+    study = dipole.refinement_output_dir()
+    directories = (study / "surfaces", study.parent / "far_grid_refinement" / "surfaces")
+    for directory in directories:
+        files = sorted(directory.glob("sphere_N*_theta*_phi*.npz"))
+        if files:
+            angular_grids = {path.stem.partition("_theta")[2] for path in files}
+            if len(angular_grids) > 1:
+                raise ValueError(f"Multiple angular grids in {directory}. "
+                                 "Select one set with --surface-files.")
+            print(f"Replaying {len(files)} saved sphere archives from {directory}", flush=True)
+            return files
+    raise FileNotFoundError(f"No saved sphere archives in {directories[0]} or {directories[1]}. "
+                            "Use --surface-files to select archives stored elsewhere.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--surface-files", nargs="+", type=Path)
@@ -159,10 +182,7 @@ def main():
         return
     files = args.surface_files
     if files is None:
-        directory = dipole.refinement_output_dir() / "surfaces"
-        files = [directory / (f"sphere_N{n}_theta{dipole.REFINEMENT_N_THETA}"
-                              f"_phi{dipole.REFINEMENT_N_PHI}.npz")
-                 for n in dipole.refinement_grid_counts()]
+        files = saved_surface_files()
     run_observer_sweep(args.output_dir, surface_files=files, distances=args.distances)
 
 

@@ -549,15 +549,26 @@ No error here certifies the dielectric-sphere/custom-current experiment.
 
 ### FDTD surface data versus the analytic dipole
 
-Run **`python src/fdtd/fdtd_dipole_check.py`** to validate the complete chain:
+Run **`python src/fdtd/fdtd_dipole_check.py --spatial-study`** for spatial refinement of the complete chain:
 actual Yee FDTD -> native-grid interpolation onto a sphere -> existing
 retarded integral -> exact electric-dipole fields at the observation point.
-This script runs ONE FDTD solve. All benchmark settings are at its top:
-`GRID_N` is the number of FDTD cells per axis, while `N_THETA/N_PHI` only
-control the sphere quadrature. `BOX_HALF_WIDTH` fixes the computational box;
-`h=2*BOX_HALF_WIDTH/GRID_N`. The timestep follows CFL and reaches T_END exactly.
+This script runs one FDTD solve per Yee grid. The selected base count and
+`REFINEMENT_CELL_OFFSETS` determine the cells per axis, N.
+`REFINEMENT_N_THETA` and `REFINEMENT_N_PHI` control the fixed angular sampling.
+`BOX_HALF_WIDTH` fixes the computational box and `h=2*BOX_HALF_WIDTH/N`.
+The timestep follows CFL and reaches T_END exactly.
 The source, medium and grid are independent of the normal fdtd_3d setup.
 The `FDTD: ...` and `PML length=...` lines describe this benchmark's actual grid.
+
+Running `python src/fdtd/fdtd_dipole_check.py` directly selects the angular study.
+On every Yee grid the same field update supplies all three samplings in
+`ANGULAR_SAMPLINGS = (64, 128, 256)`. Each is interpolated at its own
+sphere points. Under `src/outputs/fdtd_dipole/dipole_angular_sweep_cpml/`,
+`surfaces/N<N>/` contains one NPZ per sampling with full Cartesian E and H
+of shape `(number_of_times, N_theta*N_phi, 3)`. Rerunning the command reuses
+completed, matching sets. The largest N supplies the five-distance,
+nine-direction comparison in `finest_N<N>/angular_errors.pdf`.
+`angular_errors.csv` stores the relative time-L2 errors as fractions.
 
 The same ideal point-dipole moment supplies both numerical current and exact
 reference fields. On each electric component's own staggered grid:

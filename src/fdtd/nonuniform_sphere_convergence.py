@@ -217,9 +217,14 @@ def run_level(plan, level, points):
 
 
 def space_time_norm(values, times, weights):
-    """sqrt(integral_t sum_q w_q |F(t,q)|^2 dt), trapezoidal in time."""
-    area_squared = np.sum(weights[None,:,None]*values**2, axis=(1,2))
-    return np.sqrt(np.sum(np.diff(times)*(area_squared[:-1]+area_squared[1:])/2))
+    """Surface L2 norm integrated in time, reading one (Q,3) frame at a time."""
+    squared = np.array([np.sum(weights[:, None] * values[n]**2) for n in range(len(times))])
+    return _integrated_surface_norm(squared, times)
+
+
+def _integrated_surface_norm(squared, times):
+    """Integrate squared surface norms on the last axis by the trapezoidal rule."""
+    return np.sqrt(np.sum(np.diff(times) * (squared[..., :-1] + squared[..., 1:]) / 2, axis=-1))
 
 
 def observed_order(d1,d2,spacings):
@@ -261,21 +266,28 @@ def compare_levels(results, normals, weights):
     times = results[0]['times']
     for result in results[1:]:
         np.testing.assert_allclose(result['times'], times, rtol=1e-13, atol=1e-14)
+
+    # Per time, store only three squared surface norms: coarse-medium,
+    # medium-fine, and the fine field used to normalize both differences.
+    squared = {label: np.empty((3, len(times))) for label in LABELS}
+    for field in ('E', 'H'):
+        for n in range(len(times)):
+            coarse, medium, fine = (level[field][n] for level in results)
+            for i, values in enumerate((coarse - medium, medium - fine, fine)):
+                squared[field][i, n] = np.sum(weights[:, None] * values**2)
+                tangential = np.cross(normals, values)
+                squared[field + 't'][i, n] = np.sum(weights[:, None] * tangential**2)
+
     table, curves = [], []
     for label in LABELS:
-        fields = [r[label[0]] for r in results]
-        if label.endswith('t'):
-            fields = [np.cross(normals, f) for f in fields]
-        differences = [fields[0]-fields[1], fields[1]-fields[2]]
-        d1,d2 = [space_time_norm(d,times,weights) for d in differences]
-        reference = space_time_norm(fields[2],times,weights)
+        d1, d2, reference = _integrated_surface_norm(squared[label], times)
         rel1,rel2 = (d1/reference,d2/reference) if reference > 0 else (np.nan,np.nan)
         order = observed_order(d1,d2,spacings)
         estimate = rel2/np.expm1(order*np.log(spacings[1]/spacings[2])) if np.isfinite(order) and order>0 else np.nan
         table.append([d1,d2,rel1,rel2,order,estimate])
-        peak = np.sqrt(np.sum(weights[None,:,None]*fields[2]**2,axis=(1,2))).max()
-        curves.append([np.sqrt(np.sum(weights[None,:,None]*d**2,axis=(1,2)))/peak
-                       if peak>0 else np.full(len(times),np.nan) for d in differences])
+        peak = np.sqrt(squared[label][2].max())
+        pointwise = np.sqrt(squared[label][:2])
+        curves.append(pointwise / peak if peak > 0 else np.full_like(pointwise, np.nan))
     return np.asarray(table), np.asarray(curves)
 
 

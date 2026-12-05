@@ -50,22 +50,22 @@ def sphere_points(physical_bounds, radius=None, n_theta=16, n_phi=32):
                 physical_bounds=bounds.copy(), n_theta=n_theta, n_phi=n_phi)
 
 
-def trilinear(values, axes, points):
-    """Interpolate one component on its own Yee grid; never extrapolate.
+def trilinear_sampler(axes, points):
+    """Prepare the eight interpolation weights for each fixed point of shape (M,3).
 
-    values.shape equals the three axis lengths; points has shape (M,3).
-    Each result is a weighted sum of eight neighboring component samples.
+    The returned function takes one field component on these native Yee axes
+    and returns its M interpolated values, in the original order of the points.
     """
-    values = np.asarray(values)
     points = np.asarray(points, dtype=float)
     if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
         raise ValueError("points must be a finite (M,3) array.")
-    if values.shape != tuple(len(axis) for axis in axes):
-        raise ValueError("Field shape must match its coordinate axes.")
+    if len(axes) != 3:
+        raise ValueError("Provide three coordinate axes.")
+    shape = tuple(len(axis) for axis in axes)
     indices, fractions = [], []
     for direction, axis in enumerate(axes):
         axis = np.asarray(axis)
-        if len(axis) < 2 or not np.isfinite(axis).all() or np.any(np.diff(axis) <= 0):
+        if axis.ndim != 1 or len(axis) < 2 or not np.isfinite(axis).all() or np.any(np.diff(axis) <= 0):
             raise ValueError("Each axis needs at least two increasing finite coordinates.")
         coordinate = points[:, direction]
         if np.any(coordinate < axis[0]) or np.any(coordinate > axis[-1]):
@@ -73,19 +73,33 @@ def trilinear(values, axes, points):
         index = np.searchsorted(axis, coordinate, side="right") - 1
         index = np.clip(index, 0, len(axis) - 2)
         fraction = (coordinate - axis[index]) / (axis[index + 1] - axis[index])
-        indices.append(index)
-        fractions.append(fraction)
+        indices.append((index, index + 1))
+        fractions.append((1 - fraction, fraction))
 
     i, j, k = indices
     u, v, w = fractions
-    result = np.zeros(len(points), dtype=np.result_type(values.dtype, float))
-    # Tensor-product weights: (1-u,u) * (1-v,v) * (1-w,w).
+    corners = []
     for di in (0, 1):
         for dj in (0, 1):
             for dk in (0, 1):
-                weight = (u if di else 1-u) * (v if dj else 1-v) * (w if dk else 1-w)
-                result += weight * values[i+di, j+dj, k+dk]
-    return result
+                corners.append(((i[di], j[dj], k[dk]), u[di] * v[dj] * w[dk]))
+
+    count = len(points)
+    def sample(values):
+        values = np.asarray(values)
+        if values.shape != shape:
+            raise ValueError("Field shape must match its coordinate axes.")
+        result = np.zeros(count, dtype=np.result_type(values.dtype, float))
+        for indices, weight in corners:
+            result += weight * values[indices]
+        return result
+
+    return sample
+
+
+def trilinear(values, axes, points):
+    """Interpolate one component on its own Yee grid, without extrapolation."""
+    return trilinear_sampler(axes, points)(values)
 
 
 def extract_sphere(result, radius=None, n_theta=16, n_phi=32):

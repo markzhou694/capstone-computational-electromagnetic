@@ -46,9 +46,8 @@ X_RANGE = (-1.0, 1.0)
 Y_RANGE = (-1.0, 1.0)
 Z_RANGE = (-1.0, 1.0)
 AUTO_GRID = True         # main() selects cells from the spectral/phase criterion.
-NX, NY, NZ = 50, 50, 50  # Initial sampling/minimum cells; actual cells if AUTO_GRID=False.
-# Automatic sizing uses freq.py: ENERGY_FRACTION, PHASE_TOL_DEG,
-# PROPAGATION_DISTANCE and FFT sampling settings. Supports a cubic box.
+NX, NY, NZ = 120, 120, 120  # Initial sampling/minimum cells; actual cells if AUTO_GRID=False.
+# PROPAGATION_DISTANCE and FFT sampling settings. Supports a cubic box.  
 # It updates NX,NY,NZ and PML_CELLS in memory, without rewriting this file.
 T_END =2
 CFL = 0.95              # Stability fraction: 0 < CFL <= 1.
@@ -87,6 +86,8 @@ CUSTOM_DIRECTION = (1, -1, 1)  # Normalized in custom_current.
 CUSTOM_FREQUENCY = 0.5       # Cycles per normalized time unit.
 
 # ===== 2. Material functions =====
+MATERIAL_SHAPES = ("sphere", "ellipsoid", "ghost_face")
+MATERIAL_SHAPE = "ghost_face"
 SPHERE_CENTER = (0.0, 0.0, 0.0)
 SPHERE_RADIUS = 0.3
 SPHERE_EPSILON = 1.5
@@ -94,20 +95,48 @@ DEFAULT_EPSILON = 1.0
 EPSILON_SMOOTHING_SIGMA = 0.01  # Physical length; 0 keeps the sharp interface. Example: 0.02.
 
 
-def epsilon(x, y, z, default=False):
-    """Positive, real permittivity; x,y,z are broadcastable coordinates.
+def ellipsoid_semiaxes():
+    """Return the x, y and z semiaxes; SPHERE_RADIUS bounds the whole inclusion."""
+    return SPHERE_RADIUS * np.array((1.0, 0.8, 0.6))
 
-    Edit the mask and the value inside it here, before any Gaussian averaging.
-    default=True returns uniform DEFAULT_EPSILON everywhere.
-    Evaluated once at Ex/Ey/Ez locations. Keep the PML and its interface
-    in one homogeneous background. Example dielectric sphere:
-        return np.where(x*x + y*y + z*z < 0.1**2, 4.0, 1.0)
+
+def epsilon(x, y, z, default=False):
+    """Raw permittivity on broadcastable Yee coordinates, before Gaussian smoothing.
+
+    The face is cut into a ball. Look from negative y with z pointing up.
+    The eye and mouth openings run parallel to y and contain background material.
     """
     if default:
         return DEFAULT_EPSILON
     xb, yb, zb = SPHERE_CENTER
-    r_squared = (x - xb)**2 + (y - yb)**2 + (z - zb)**2
-    return np.where(r_squared < SPHERE_RADIUS**2, SPHERE_EPSILON, DEFAULT_EPSILON)
+    dx = np.asarray(x) - xb
+    dy = np.asarray(y) - yb
+    dz = np.asarray(z) - zb
+    if MATERIAL_SHAPE == "ellipsoid":
+        a, b, c = ellipsoid_semiaxes()
+        inside = (dx / a)**2 + (dy / b)**2 + (dz / c)**2 < 1.0
+        return np.where(inside, SPHERE_EPSILON, DEFAULT_EPSILON)
+    r_squared = dx**2 + dy**2 + dz**2
+    head = r_squared < SPHERE_RADIUS**2
+    if MATERIAL_SHAPE == "sphere":
+        return np.where(head, SPHERE_EPSILON, DEFAULT_EPSILON)
+    if MATERIAL_SHAPE != "ghost_face":
+        raise ValueError(f"MATERIAL_SHAPE must be one of {MATERIAL_SHAPES}.")
+
+    # Face coordinates in units of the ball radius.
+    u = dx / SPHERE_RADIUS
+    w = dz / SPHERE_RADIUS
+    open_eye = ((u + 0.34) / 0.15)**2 + ((w - 0.27) / 0.22)**2 < 1.0
+    wink_arch = 0.31 - 0.12 * ((u - 0.35) / 0.23)**2
+    wink = (np.abs(u - 0.35) < 0.23) & (np.abs(w - wink_arch) < 0.065)
+
+    smile = (u / 0.58)**2
+    upper_lip = -0.13 + 0.08 * smile
+    lower_lip = upper_lip - 0.43 * (1.0 - smile)
+    mouth = (lower_lip < w) & (w < upper_lip)
+    tongue = ((u - 0.18) / 0.17)**2 + ((w + 0.54) / 0.21)**2 < 1.0
+    openings = open_eye | wink | (mouth & ~tongue)
+    return np.where(head & ~openings, SPHERE_EPSILON, DEFAULT_EPSILON)
 
 
 def gaussian_radius_cells(spacing):

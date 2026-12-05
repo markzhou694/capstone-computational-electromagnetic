@@ -4,6 +4,7 @@ import contextlib
 import io
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
@@ -14,6 +15,29 @@ from analytic_dipole_check import dipole_fields
 
 
 class ObserverSweepTest(unittest.TestCase):
+    def test_default_replay_discovers_archives_in_one_study(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            study = Path(tmp) / "dipole_distance_sweep_cpml"
+            historical = study.parent / "far_grid_refinement" / "surfaces"
+            historical.mkdir(parents=True)
+            current = study / "surfaces"
+            current.mkdir(parents=True)
+            names = ["sphere_N128_theta128_phi128.npz", "sphere_N272_theta128_phi128.npz"]
+            for name in names:
+                (historical / name).touch()
+            with patch.object(sweep.dipole, "refinement_output_dir", return_value=study), \
+                 patch.object(sweep.dipole, "refinement_grid_counts", side_effect=AssertionError), \
+                 patch.object(sweep, "run_observer_sweep") as run, \
+                 patch.object(sys, "argv", ["dipole_observer_sweep.py"]):
+                sweep.main()
+                self.assertEqual(run.call_args.kwargs["surface_files"], [historical / name for name in names])
+                (current / names[0]).touch()
+                sweep.main()
+                self.assertEqual(run.call_args.kwargs["surface_files"], [current / names[0]])
+                (current / "sphere_N128_theta48_phi48.npz").touch()
+                with self.assertRaisesRegex(ValueError, "Multiple angular grids"):
+                    sweep.main()
+
     def test_exact_sphere_reconstructs_near_and_distant_observers(self):
         # An off-center, non-default dipole checks that saved metadata are used.
         center, radius = np.array((.1, -.02, .04)), .325

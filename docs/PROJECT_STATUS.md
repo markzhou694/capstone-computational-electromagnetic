@@ -2,19 +2,37 @@
 
 Last reviewed: **2026-12-04**. Humans: **Xiaodi Zhou and Guanlin Wang**.
 
+## Dielectric face geometry (2026-12-04)
+
+The active material in `src/fdtd/fdtd_3d.py` is a ball with a winking
+face. Its eyes and mouth are openings parallel to the y axis. The solid
+tongue connects to the lower lip. The material preview uses the same raw
+permittivity and Gaussian smoothing as the solver.
+
 ## Dipole verification at five distances (2026-12-04)
 
 The dipole entry point runs one solve per mesh and evaluates the same nine
-directions at source distances 0.5, 1, 5, 10, and 100. With the current
-phase-based base grid of 128, the seven per-axis counts are 128, 144, 160,
-184, 208, 232, and 256. All use the same 128 by 128 sampling sphere.
+directions at source distances 0.5, 1, 5, 10, and 100. The saved CPML
+grids in `far_grid_refinement/surfaces` have 128, 144, 160, 184, 208, 232,
+256, and 272 cells per axis. All use the same 128 by 128 sampling sphere.
+Run `python src/fdtd/dipole_observer_sweep.py` to reconstruct the observers
+from disk. It checks the boundary-specific study's `surfaces` directory
+first, then `far_grid_refinement/surfaces`.
 
-Run `python src/fdtd/fdtd_dipole_check.py` from the repository root in the
-sci environment. The default CPML study writes sphere histories, observer
+Run `python src/fdtd/fdtd_dipole_check.py --spatial-study` from the repository root in the
+sci environment. The fixed-angular CPML study writes sphere histories, observer
 histories, `errors.csv`, `orders.csv`, and figures under
 `src/outputs/fdtd_dipole/dipole_distance_sweep_cpml/`.
 Chapter 6 describes this as a planned run. Its existing tables and figures
 document the previous PML experiment.
+
+The CPML angular study records 64 by 64, 128 by 128, and 256 by 256 sphere
+points during the same solve at each of the eight Yee grid sizes. Run
+`python src/fdtd/fdtd_dipole_check.py --angular-study`. Each completed mesh
+has three reusable sphere archives under `dipole_angular_sweep_cpml/surfaces/`.
+Running the file without flags now selects the angular study. It compares
+the three samplings at the largest N for the same 45 observers. N=128,144,160,184
+were completed before the handoff; running the same command resumes at N=208.
 
 ## Gaussian smoothing and sphere convergence (2026-12-04)
 
@@ -26,7 +44,9 @@ On its three grids, the tangential E differences decrease from 0.297% to
 0.178% and the tangential H differences from 0.305% to 0.182%. These are
 relative space-time differences between successive grids.
 
-Run the sharp-interface control from the repository root in the sci environment:
+For the original sphere control, select `MATERIAL_SHAPE = "sphere"` and
+`SPHERE_EPSILON = 1.5` in `fdtd_3d.py` and use the grid and source settings
+from the archived smooth run. From the repository root in the sci environment:
 
 ```sh
 python src/fdtd/nonuniform_sphere_convergence.py \

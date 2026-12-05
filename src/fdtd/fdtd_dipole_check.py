@@ -1,10 +1,9 @@
 """Validate Yee FDTD -> sphere E/H -> retarded integral against exact fields.
 
-Run this file to compare exact and reconstructed fields at several distances
-and directions. Each grid is solved once. Its sphere histories serve every
-observer. The output includes convergence.pdf, distance_errors.pdf, and
-orders.csv with a log-log fit of the relative time-L2 error against h for
-each observation point and field.
+Run this file to record three sphere samplings per Yee solve on all
+refinement grids and compare them at the largest N. Each grid is solved once.
+Use --spatial-study for the fixed-angular refinement across Yee grids.
+That comparison saves convergence.pdf, distance_errors.pdf and orders.csv.
 Sphere histories are saved under surfaces/ after each solve. Reconstruct them
 again with --surface-files file1.npz file2.npz --output-dir output_folder.
 The benchmark is a point electric dipole in a homogeneous unbounded medium.
@@ -17,12 +16,13 @@ the original single-distance benchmark at the radius of FAR_POINT.
 
 from importlib import import_module
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import numpy as np
 import fdtd_3d
 import freq
 from analytic_dipole_check import dipole_moment, dipole_fields
 from figure_style import sphere_sampling_label, boundary_label
-from field_extraction import trilinear
+from field_extraction import trilinear_sampler
 from run_metrics import timed_solve
 from plot_fields import save_dipole_comparison, save_reconstruction_error
 
@@ -55,8 +55,9 @@ RANDOM_DIRECTION_SEED = 2026
 N_THETA = 1024              # Sphere integration counts; independent of GRID_N.
 N_PHI = 1024
 T_END = 1.5
-REFINEMENT_CELL_OFFSETS = (0, 16, 32, 56, 80, 104, 128)  # Base 128 gives 128, 144, 160, 184, 208, 232, 256.
+REFINEMENT_CELL_OFFSETS = (0, 16, 32, 56, 80, 104, 128, 144)  # Added to the phase-selected base count.
 REFINEMENT_N_THETA, REFINEMENT_N_PHI = 128,128  # Fixed across the refinement sweep.
+ANGULAR_SAMPLINGS = (64, 128, 256)  # Each m gives m polar rings by m azimuthal samples.
 TAIL_DELAY = 0.05  # Start measuring after the exact pulse ends plus this delay.
 
 
@@ -142,6 +143,36 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     grid_n=None selects the shared phase-based grid; an integer is an explicit
     override for convergence studies. Saved grid_config_* records the plan.
     """
+    return _record_dipole_surfaces(grid_n, half_width, [(n_theta, n_phi)],
+                                   time_steps, record_probe, scratch=None)[0]
+
+
+def record_fdtd_samplings(grid_n, half_width, angular_counts, directory):
+    """Save several sphere samplings of one dipole solve, returning NPZ paths.
+
+    Each entry is an integer m for an m by m sphere or a (n_theta,n_phi) pair.
+    Both fields are float64 (steps+1,n_theta*n_phi,3) at the saved times;
+    the transient histories are staged on disk. Each archive includes all
+    geometry, pulse, medium and boundary data needed for observer replay.
+    """
+    angular_grids = []
+    for count in angular_counts:
+        shape = (count, count) if isinstance(count, (int, np.integer)) else tuple(count)
+        if len(shape) != 2 or shape in angular_grids:
+            raise ValueError("Provide distinct angular grids as m or (n_theta,n_phi).")
+        angular_grids.append(shape)
+    if not angular_grids:
+        raise ValueError("At least one angular grid is required.")
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=directory, prefix=".recording-") as scratch:
+        surfaces = _record_dipole_surfaces(grid_n, half_width, angular_grids,
+                                           time_steps=None, record_probe=False, scratch=Path(scratch))
+        return [save_surface(surface, directory) for surface in surfaces]
+
+
+def _record_dipole_surfaces(grid_n, half_width, angular_grids, time_steps, record_probe, scratch):
+    """Collect every requested sphere in the same Yee callback."""
     plan = configure_grid(half_width) if grid_n is None else None
     if plan is not None:
         grid_n = plan['cells'][0]
@@ -150,9 +181,8 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
     if not np.isfinite([half_width, EPSILON, MU, PML_LENGTH, PULSE_DURATION, RADIUS, T_END]).all() or min(
             half_width, EPSILON, MU, PML_LENGTH, PULSE_DURATION, RADIUS, T_END) <= 0:
         raise ValueError("Lengths, material constants and durations must be positive.")
-    if (not 0 < CFL <= 1 or not isinstance(n_theta, (int, np.integer))
-            or not isinstance(n_phi, (int, np.integer)) or n_theta < 2 or n_phi < 4):
-        raise ValueError("Require 0<CFL<=1, N_THETA>=2 and N_PHI>=4.")
+    if not 0 < CFL <= 1:
+        raise ValueError("Require 0<CFL<=1.")
     center, point = np.asarray(CENTER, dtype=float), np.asarray(POINT, dtype=float)
     h = 2*half_width/grid_n
     c = 1/np.sqrt(EPSILON*MU)
@@ -172,49 +202,62 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
         raise ValueError("time_steps must be an integer >= 2.")
     dt = T_END/time_steps
 
-    theta = (np.arange(n_theta)+.5)*np.pi/n_theta
-    phi = np.arange(n_phi)*2*np.pi/n_phi
-    theta, phi = np.meshgrid(theta, phi, indexing="ij")
-    normals = np.column_stack(((np.sin(theta)*np.cos(phi)).ravel(),
-                              (np.sin(theta)*np.sin(phi)).ravel(), np.cos(theta).ravel()))
-    points = center+RADIUS*normals
-    edges = np.linspace(0, np.pi, n_theta+1)
-    weights = np.repeat(RADIUS**2*(2*np.pi/n_phi)*(np.cos(edges[:-1])-np.cos(edges[1:])), n_phi)
-    sample_points = np.vstack((points, point)) if record_probe else points
     nodes = np.linspace(-half_width, half_width, grid_n+1)
     centers = (nodes[:-1]+nodes[1:])/2
     e_axes = ((centers, nodes, nodes), (nodes, centers, nodes), (nodes, nodes, centers))
     h_axes = ((nodes, centers, centers), (centers, nodes, centers), (centers, centers, nodes))
-    surface = dict(center=center, radius=RADIUS, points=points, normals=normals,
-                   weights=weights, epsilon=EPSILON, mu=MU,
-                   n_theta=n_theta, n_phi=n_phi,
-                   times=[], electric=[], magnetic=[], probe_electric=[], probe_magnetic=[],
-                   surface_absolute_E=[], surface_absolute_H=[],
-                   surface_reference_norm_E=[], surface_reference_norm_H=[])
+    # Import locally: sphere_error_analysis also uses this module's dipole current.
+    from sphere_error_analysis import sphere_quadrature
+    surfaces, samplers = [], []
+    times = np.empty(time_steps + 1)
+    for n_theta, n_phi in angular_grids:
+        points, normals, weights = sphere_quadrature(RADIUS, center, n_theta, n_phi)
+        surface = dict(center=center, radius=RADIUS, points=points, normals=normals,
+                       weights=weights, epsilon=EPSILON, mu=MU, n_theta=n_theta, n_phi=n_phi,
+                       times=times)
+        sample_points = np.vstack((points, point)) if record_probe else points
+        component_samplers = {}
+        shape = (len(times), len(points), 3)
+        for key, label, axes in (("electric", "E", e_axes), ("magnetic", "H", h_axes)):
+            component_samplers[key] = [trilinear_sampler(axis, sample_points) for axis in axes]
+            if scratch is None:
+                surface[key] = np.empty(shape, dtype=np.float64)
+                surface["probe_" + key] = np.empty((len(times), 3)) if record_probe else np.empty(0)
+                surface["surface_absolute_" + label] = np.empty(len(times))
+                surface["surface_reference_norm_" + label] = np.empty(len(times))
+            else:
+                stage = scratch / f"{n_theta}x{n_phi}_{key}.bin"
+                surface[key] = np.memmap(stage, mode="w+", dtype=np.float64, shape=shape)
+        surfaces.append(surface)
+        samplers.append(component_samplers)
 
+    frame = 0
     def record(time, electric, unused_centers, magnetic):
-        surface["times"].append(time)
-        exact_E, exact_H = exact_fields(points, [time])
-        for key, label, fields, axes, exact in (
-                ("electric", "E", electric, e_axes, exact_E[0]),
-                ("magnetic", "H", magnetic, h_axes, exact_H[0])):
-            sampled = np.column_stack([trilinear(field, axis, sample_points)
-                                       for field, axis in zip(fields, axes)])
-            values = sampled[:-1] if record_probe else sampled
-            surface[key].append(values)
-            if record_probe:
-                surface["probe_"+key].append(sampled[-1])
-            # Surface L2: sqrt(sum_q w_q * sum_xyz |F_fdtd-F_exact|**2).
-            difference = np.sqrt(np.sum(weights[:, None]*(values-exact)**2))
-            norm = np.sqrt(np.sum(weights[:, None]*exact**2))
-            surface["surface_absolute_"+label].append(difference)
-            surface["surface_reference_norm_"+label].append(norm)
+        nonlocal frame
+        times[frame] = time
+        for surface, component_samplers in zip(surfaces, samplers):
+            for key, fields in (("electric", electric), ("magnetic", magnetic)):
+                for component, (field, sample) in enumerate(zip(fields, component_samplers[key])):
+                    values = sample(field)
+                    if record_probe:
+                        surface["probe_" + key][frame, component] = values[-1]
+                        values = values[:-1]
+                    surface[key][frame, :, component] = values
+            if scratch is None:
+                exact_E, exact_H = exact_fields(surface["points"], [time])
+                weights = surface["weights"][:, None]
+                for key, label, exact in (("electric", "E", exact_E[0]), ("magnetic", "H", exact_H[0])):
+                    error = surface[key][frame] - exact
+                    surface["surface_absolute_" + label][frame] = np.sqrt(np.sum(weights * error**2))
+                    surface["surface_reference_norm_" + label][frame] = np.sqrt(np.sum(weights * exact**2))
+        frame += 1
 
     def current(x, y, z, time):
         return dipole_current(x, y, z, time, h, dt)
 
     print(f"FDTD: {grid_n}^3, box=[{-half_width:g},{half_width:g}]^3, h={h:g}, dt={dt:.6g}", flush=True)
-    print(f"{PML_TYPE.upper()} length={pml_cells*h:g}; sphere R={RADIUS:g}, {n_theta*n_phi} samples", flush=True)
+    sampling = ", ".join(f"{m}x{n}" for m, n in angular_grids)
+    print(f"{PML_TYPE.upper()} length={pml_cells*h:g}; sphere R={RADIUS:g}, sampling {sampling}", flush=True)
     result = timed_solve("Dipole FDTD", bounds=[(-half_width, half_width)]*3,
                          cells=(grid_n,)*3, end_time=T_END, time_steps=time_steps, cfl=CFL,
                          epsilon=EPSILON, mu=MU, current_density=current,
@@ -222,20 +265,21 @@ def record_fdtd(grid_n=GRID_N, half_width=BOX_HALF_WIDTH,
                          pml_type=PML_TYPE, cpml_kappa_max=CPML_KAPPA_MAX,
                          cpml_alpha_max=CPML_ALPHA_MAX,
                          on_frame=record, frame_every=1)
-    for key, values in surface.items():
-        if isinstance(values, list):
-            surface[key] = np.asarray(values)
-    surface.update(grid_n=grid_n, half_width=half_width, h=h, dt=result["dt"],
+    if frame != len(times):
+        raise RuntimeError(f"Recorded {frame} of {len(times)} expected Yee snapshots.")
+    metadata = dict(grid_n=grid_n, half_width=half_width, h=h, dt=result["dt"],
                    steps=result["steps"], pml_cells=pml_cells, pml_length=pml_cells*h,
                    wall_seconds=result["performance"]["wall_seconds"],
                    moment=np.asarray(P0), pulse_duration=PULSE_DURATION,
                    cfl=CFL, pml_order=PML_ORDER, pml_reflection=PML_REFLECTION)
-    surface.update(pml_type=result["pml"]["type"],
+    metadata.update(pml_type=result["pml"]["type"],
                    cpml_kappa_max=result["pml"].get("kappa_max", 1.),
                    cpml_alpha_max=result["pml"].get("alpha_max", 0.))
     if plan is not None:
-        surface.update({'grid_config_'+key: value for key, value in plan.items()})
-    return surface  # Full-grid final E/H can now be released.
+        metadata.update({'grid_config_'+key: value for key, value in plan.items()})
+    for surface in surfaces:
+        surface.update(metadata)
+    return surfaces
 
 
 def save_surface(surface, directory):
@@ -535,6 +579,49 @@ def refinement_output_dir():
     return study_output_dir(PML_TYPE)
 
 
+def run_angular_study(output_dir=None, *, distances=None):
+    """Record all angular histories together on every Yee grid, then compare at max(N)."""
+    from dipole_angular_comparison import compare_angular_surfaces
+
+    counts = sorted(refinement_grid_counts())
+    output = (refinement_output_dir().parent / f"dipole_angular_sweep_{PML_TYPE}"
+              if output_dir is None else Path(output_dir))
+    surfaces = output / "surfaces"
+    surfaces.mkdir(parents=True, exist_ok=True)
+    print(f"Angular study: Yee grids {counts}; sphere samplings {ANGULAR_SAMPLINGS}; "
+          f"comparison at N={counts[-1]}", flush=True)
+    for count in counts:
+        target = surfaces / f"N{count}"
+        paths = [target / f"sphere_N{count}_theta{m}_phi{m}.npz" for m in ANGULAR_SAMPLINGS]
+        if target.exists():
+            if not all(path.is_file() for path in paths):
+                raise ValueError(f"Incomplete archive set at {target}. Choose another --output-dir.")
+            # A resumed study must use the same physical problem and discretization.
+            h = 2 * BOX_HALF_WIDTH / count
+            steps = int(np.ceil(T_END / (CFL*h*np.sqrt(EPSILON*MU)/np.sqrt(3))))
+            expected = dict(grid_n=count, center=CENTER, moment=P0, epsilon=EPSILON, mu=MU,
+                            radius=RADIUS, half_width=BOX_HALF_WIDTH, pulse_duration=PULSE_DURATION,
+                            cfl=CFL, steps=steps, dt=T_END/steps, pml_order=PML_ORDER,
+                            pml_cells=int(np.ceil(PML_LENGTH/h)), pml_reflection=PML_REFLECTION)
+            signature = (PML_TYPE, CPML_KAPPA_MAX, CPML_ALPHA_MAX) if PML_TYPE == "cpml" else (PML_TYPE,)
+            if validate_surface_boundaries(paths) != signature:
+                raise ValueError(f"Absorber differs at {target}. Choose another --output-dir.")
+            for m, path in zip(ANGULAR_SAMPLINGS, paths):
+                with np.load(path, allow_pickle=False) as saved:
+                    for name, value in dict(expected, n_theta=m, n_phi=m).items():
+                        if not np.allclose(saved[name], value, rtol=1e-12, atol=0):
+                            raise ValueError(f"{name} differs in {path}. Choose another --output-dir.")
+            print(f"Reusing recorded angular grids at {target}", flush=True)
+            continue
+        # Publish the three files together so an interruption cannot mix two solves.
+        with TemporaryDirectory(prefix=f".N{count}-", dir=surfaces) as scratch:
+            batch = Path(scratch) / f"N{count}"
+            record_fdtd_samplings(count, BOX_HALF_WIDTH, ANGULAR_SAMPLINGS, batch)
+            batch.rename(target)
+        print(f"Completed sphere archives: {target}", flush=True)
+    return compare_angular_surfaces(paths, output / f"finest_N{counts[-1]}", distances=distances)
+
+
 def run_refinement(output_dir=None, *, surface_files=None):
     """Compare far fields from new solves or previously saved sphere files."""
     paths = [Path(path) for path in surface_files] if surface_files else []
@@ -637,13 +724,28 @@ def run_refinement(output_dir=None, *, surface_files=None):
     return rows
 
 
-if __name__ == "__main__":
+def cli(argv=None):
+    """Select the angular experiment by default, or replay supplied sphere archives."""
     import argparse
     from dipole_observer_sweep import run_observer_sweep
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--surface-files", nargs="+", type=Path,
                         help="reuse saved sphere histories for exterior reconstruction")
+    studies = parser.add_mutually_exclusive_group()
+    studies.add_argument("--angular-study", action="store_true",
+                         help="record all configured sphere samplings at every N (default)")
+    studies.add_argument("--spatial-study", action="store_true",
+                         help="compare all Yee grid sizes at a fixed sphere sampling")
     parser.add_argument("--output-dir", type=Path, help="directory for reconstruction results")
     parser.add_argument("--distances", nargs="+", type=float, help="observer radii from the source center")
-    args = parser.parse_args()
-    run_observer_sweep(args.output_dir, surface_files=args.surface_files, distances=args.distances)
+    args = parser.parse_args(argv)
+    if args.angular_study and args.surface_files:
+        parser.error("--angular-study resumes from its --output-dir; omit --surface-files")
+    if args.spatial_study or args.surface_files:
+        run_observer_sweep(args.output_dir, surface_files=args.surface_files, distances=args.distances)
+    else:
+        run_angular_study(args.output_dir, distances=args.distances)
+
+
+if __name__ == "__main__":
+    cli()

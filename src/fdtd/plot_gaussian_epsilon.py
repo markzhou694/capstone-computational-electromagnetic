@@ -78,8 +78,22 @@ def plot_comparison(axes, raw, smooth, sigma):
         limits.append((lo - padding, hi + padding))
     center = [(lo + hi) / 2 for lo, hi in limits]
     x, y, z = np.meshgrid(*axes, indexing="ij", sparse=True)
-    # Remove the upper front octant after smoothing to expose the interface.
-    cut = (x >= center[0]) & (y <= center[1]) & (z >= center[2])
+    if fdtd_3d.MATERIAL_SHAPE == "ghost_face":
+        # Show the background permittivity inside the eyes and mouth on the cut.
+        cx, front, cz = fdtd_3d.SPHERE_CENTER
+        cut = y < front
+        section = np.searchsorted(axes[1], front)
+        for j in (section - 1, section):
+            if 0 <= j < len(axes[1]):
+                distance_sq = (x[:, 0, :] - cx)**2 + (axes[1][j] - front)**2 + (z[0] - cz)**2
+                for mask in masks:
+                    mask[:, j, :] |= distance_sq < fdtd_3d.SPHERE_RADIUS**2
+        if limits[1][0] < front < limits[1][1]:
+            limits[1] = (front - (axes[1][1] - axes[1][0]), limits[1][1])
+        elevation, azimuth = 8, -79
+    else:
+        cut = (x >= center[0]) & (y <= center[1]) & (z >= center[2])
+        elevation, azimuth = 24, -54
     low = min(background, raw.min(), smooth.min())
     high = max(background, raw.max(), smooth.max())
     colors = ScalarMappable(norm=Normalize(low, high), cmap="viridis")
@@ -91,7 +105,9 @@ def plot_comparison(axes, raw, smooth, sigma):
         ax.set(xlim=limits[0], ylim=limits[1], zlim=limits[2],
                xlabel="$x$", ylabel="$y$", zlabel="$z$", title=title)
         ax.set_box_aspect([hi - lo for lo, hi in limits])
-        ax.view_init(elev=24, azim=-54)
+        ax.view_init(elev=elevation, azim=azimuth)
+        if fdtd_3d.MATERIAL_SHAPE == "ghost_face":
+            ax.set_yticks([front])
         ax.tick_params(pad=0)
     frame = Rectangle((0.002, 0.002), 0.996, 0.996, transform=fig.transFigure,
                       fill=False, edgecolor="#262626", linewidth=0.8)
@@ -105,6 +121,7 @@ def plot_comparison(axes, raw, smooth, sigma):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shape", choices=fdtd_3d.MATERIAL_SHAPES, default=fdtd_3d.MATERIAL_SHAPE)
     parser.add_argument("--sigma", type=float, default=fdtd_3d.EPSILON_SMOOTHING_SIGMA,
                         help="Gaussian width in physical length units (default from fdtd_3d.py)")
     parser.add_argument("--cells", type=int, default=90, help="display cells per axis")
@@ -115,9 +132,13 @@ def main():
     if not np.isfinite(args.sigma) or args.sigma < 0:
         parser.error("--sigma must be finite and nonnegative")
     fdtd_3d.EPSILON_SMOOTHING_SIGMA = args.sigma
+    fdtd_3d.MATERIAL_SHAPE = args.shape
     axes, raw, smooth = sample_epsilon(args.cells)
     fig = plot_comparison(axes, raw, smooth, args.sigma)
-    directory = OUTPUT_DIR / f"sigma_{args.sigma:g}"
+    directory = OUTPUT_DIR
+    if args.shape != "sphere":
+        directory = directory / args.shape
+    directory = directory / f"sigma_{args.sigma:g}"
     for path in save_figure(fig, directory / f"epsilon_N{args.cells}", show_material=False):
         print(path)
     if args.show:
